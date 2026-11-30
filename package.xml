@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" xmlns="http://pear.php.net/dtd/package-2.0">
+ <name>php_debugger</name>
+ <channel>pecl.php.net</channel>
+ <summary>Zero-overhead step debugger for PHP</summary>
+ <description>A step debugger for PHP forked from Xdebug, with profiling, tracing and code coverage removed.</description>
+ <lead>
+  <name>Roman Pronskiy</name>
+  <user>pronskiy</user>
+  <email>pronskiy@users.noreply.github.com</email>
+  <active>yes</active>
+ </lead>
+ <date>2026-11-30</date>
+ <version>
+  <release>0.6.2</release>
+  <api>0.6.2</api>
+ </version>
+ <stability>
+  <release>beta</release>
+  <api>beta</api>
+ </stability>
+ <license uri="https://xdebug.org/license/1.03" filesource="LICENSE">Xdebug-1.03</license>
+ <notes>See https://github.com/php-debugger/php-debugger/releases</notes>
+ <contents>
+  <dir name="/">
+   <file name="CREDITS" role="doc" />
+   <file name="LICENSE" role="doc" />
+   <file name="Makefile.frag" role="src" />
+   <file name="README.md" role="doc" />
+   <file name="config.m4" role="src" />
+   <file name="config.w32" role="src" />
+   <file name="m4/clocks.m4" role="src" />
+   <file name="m4/pkg.m4" role="src" />
+   <file name="php_php_debugger.h" role="src" />
+   <file name="php_xdebug.h" role="src" />
+   <file name="php_xdebug.stub.php" role="src" />
+   <file name="php_xdebug_arginfo.h" role="src" />
+   <file name="src/base/base.c" role="src" />
+   <file name="src/base/base.h" role="src" />
+   <file name="src/base/base_globals.h" role="src" />
+   <file name="src/base/base_private.h" role="src" />
+   <file name="src/base/ctrl_socket.c" role="src" />
+   <file name="src/base/ctrl_socket.h" role="src" />
+   <file name="src/debugger/com.c" role="src" />
+   <file name="src/debugger/com.h" role="src" />
+   <file name="src/debugger/debugger.c" role="src" />
+   <file name="src/debugger/debugger.h" role="src" />
+   <file name="src/debugger/debugger_private.h" role="src" />
+   <file name="src/debugger/frankenphp.c" role="src" />
+   <file name="src/debugger/frankenphp.h" role="src" />
+   <file name="src/debugger/handler_dbgp.c" role="src" />
+   <file name="src/debugger/handler_dbgp.h" role="src" />
+   <file name="src/debugger/handlers.c" role="src" />
+   <file name="src/debugger/handlers.h" role="src" />
+   <file name="src/debugger/ip_info.c" role="src" />
+   <file name="src/debugger/ip_info.h" role="src" />
+   <file name="src/lib/arg.c" role="src" />
+   <file name="src/lib/arg.h" role="src" />
+   <file name="src/lib/cmd_parser.c" role="src" />
+   <file name="src/lib/cmd_parser.h" role="src" />
+   <file name="src/lib/compat.c" role="src" />
+   <file name="src/lib/compat.h" role="src" />
+   <file name="src/lib/compat_stubs.c" role="src" />
+   <file name="src/lib/compat_stubs.h" role="src" />
+   <file name="src/lib/crc32.c" role="src" />
+   <file name="src/lib/crc32.h" role="src" />
+   <file name="src/lib/hash.c" role="src" />
+   <file name="src/lib/hash.h" role="src" />
+   <file name="src/lib/headers.c" role="src" />
+   <file name="src/lib/headers.h" role="src" />
+   <file name="src/lib/lib.c" role="src" />
+   <file name="src/lib/lib.h" role="src" />
+   <file name="src/lib/lib_private.h" role="src" />
+   <file name="src/lib/llist.c" role="src" />
+   <file name="src/lib/llist.h" role="src" />
+   <file name="src/lib/log.c" role="src" />
+   <file name="src/lib/log.h" role="src" />
+   <file name="src/lib/maps/maps.c" role="src" />
+   <file name="src/lib/maps/maps.h" role="src" />
+   <file name="src/lib/maps/maps_private.c" role="src" />
+   <file name="src/lib/maps/maps_private.h" role="src" />
+   <file name="src/lib/maps/parser.c" role="src" />
+   <file name="src/lib/maps/parser.h" role="src" />
+   <file name="src/lib/mm.h" role="src" />
+   <file name="src/lib/php-header.h" role="src" />
+   <file name="src/lib/set.c" role="src" />
+   <file name="src/lib/set.h" role="src" />
+   <file name="src/lib/str.c" role="src" />
+   <file name="src/lib/str.h" role="src" />
+   <file name="src/lib/stripcslashes.c" role="src" />
+   <file name="src/lib/stripcslashes.h" role="src" />
+   <file name="src/lib/strrnchr.h" role="src" />
+   <file name="src/lib/system_utils.c" role="src" />
+   <file name="src/lib/system_utils.h" role="src" />
+   <file name="src/lib/timing.c" role="src" />
+   <file name="src/lib/timing.h" role="src" />
+   <file name="src/lib/trim.c" role="src" />
+   <file name="src/lib/trim.h" role="src" />
+   <file name="src/lib/usefulstuff.c" role="src" />
+   <file name="src/lib/usefulstuff.h" role="src" />
+   <file name="src/lib/var.c" role="src" />
+   <file name="src/lib/var.h" role="src" />
+   <file name="src/lib/var_export_xml.c" role="src" />
+   <file name="src/lib/var_export_xml.h" role="src" />
+   <file name="src/lib/vector.h" role="src" />
+   <file name="src/lib/xdebug_strndup.c" role="src" />
+   <file name="src/lib/xdebug_strndup.h" role="src" />
+   <file name="src/lib/xml.c" role="src" />
+   <file name="src/lib/xml.h" role="src" />
+   <file name="template.rc" role="src" />
+   <file name="xdebug.c" role="src" />
+  </dir>
+ </contents>
+ <dependencies>
+  <required>
+   <php>
+    <min>8.2.0</min>
+   </php>
+   <pearinstaller>
+    <min>1.9.1</min>
+   </pearinstaller>
+  </required>
+ </dependencies>
+ <providesextension>php_debugger</providesextension>
+ <zendextsrcrelease />
+</package>
