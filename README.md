@@ -43,6 +43,22 @@ The synthetic benchmark is the worst case: tight loops of function calls and lit
 else, so the per-call cost has nowhere to hide. The closer you get to a real
 application, the smaller the share of the work the debugger touches.
 
+### OPcache
+
+In step-debug mode, PHP Debugger compiles one instrumented variant into OPcache and
+reuses it across requests. The optimizer is disabled for that variant so breakpoints and
+variables stay stable. When no session is active, the engine skips the statement handler
+(`EG(no_extensions)`), so the idle path is a single branch per statement rather than an
+extension-list walk.
+
+Set `xdebug.opcache_policy=bypass` to keep the previous behaviour: OPcache is disabled for
+instrumented requests. That avoids mixing cached variants, but it recompiles every
+included file into the request heap and is slower during debugging.
+
+The shared policy requires every request that can populate one OPcache to use the same
+instrumentation mode. Do not mix `xdebug.mode=off` and `xdebug.mode=debug`, or pools with
+and without the extension, in one OPcache. Use the bypass policy for those installations.
+
 ## Installation
 
 **Requirements:** PHP 8.2, 8.3, 8.4, 8.5, or 8.6.
