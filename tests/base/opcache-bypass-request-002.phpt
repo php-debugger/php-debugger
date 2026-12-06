@@ -7,6 +7,7 @@ opcache.enable=1
 opcache.enable_cli=1
 xdebug.mode=debug
 xdebug.start_with_request=no
+xdebug.opcache_policy=bypass
 xdebug.on_demand_debugging_enabled=0
 --FILE--
 <?php

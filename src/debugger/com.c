@@ -726,6 +726,8 @@ void xdebug_mark_debug_connection_active(void)
 	XG_DBG(remote_connection_pid) = xdebug_get_pid();
 	/* Activate observer when debugger connects (including mid-request via xdebug_connect_to_client) */
 	XG_BASE(observer_active) = 1;
+	/* A session is now active: let the engine call the statement handler. */
+	EG(no_extensions) = 0;
 }
 
 void xdebug_mark_debug_connection_pending(void)

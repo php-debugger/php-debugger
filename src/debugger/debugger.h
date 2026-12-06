@@ -60,6 +60,8 @@ typedef struct _xdebug_debugger_settings_t {
 	char         *ide_key_setting; /* Set through php.ini and friends */
 
 	zend_bool     on_demand_debugging_enabled; /* Enable on-demand debugging */
+
+	char         *opcache_policy; /* "shared" (default) or "bypass" */
 } xdebug_debugger_settings_t;
 
 PHP_INI_MH(OnUpdateDebugMode);
