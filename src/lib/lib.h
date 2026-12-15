@@ -224,6 +224,8 @@ void xdebug_library_post_deactivate(void);
 void xdebug_disable_opcache_optimizer(void);
 bool xdebug_disable_opcache_for_request(void);
 bool xdebug_opcache_policy_is_bypass(void);
+bool xdebug_opcache_is_enabled_for_request(void);
+bool xdebug_opcache_shared_is_effective(void);
 
 #define XDEBUG_MODE_OFF             0
 #define XDEBUG_MODE_STEP_DEBUG   1<<2

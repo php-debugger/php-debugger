@@ -584,7 +584,7 @@ PHP_RINIT_FUNCTION(xdebug)
 
 	xdebug_base_rinit();
 
-	opcache_bypass = xdebug_opcache_policy_is_bypass();
+	opcache_bypass = !xdebug_opcache_shared_is_effective();
 
 	if (!opcache_bypass && XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG)) {
 		/* Keep one instrumented variant in OPcache. Every request in

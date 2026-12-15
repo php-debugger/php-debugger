@@ -1012,7 +1012,7 @@ void xdebug_base_rinit(void)
 void xdebug_base_rinit_if_enabled(void)
 {
 	CG(compiler_options) = CG(compiler_options) | ZEND_COMPILE_EXTENDED_STMT;
-	if (xdebug_opcache_policy_is_bypass()) {
+	if (!xdebug_opcache_shared_is_effective()) {
 		XG_BASE(opcache_disabled_for_request) = xdebug_disable_opcache_for_request();
 	} else {
 		XG_BASE(opcache_disabled_for_request) = false;

@@ -6,7 +6,11 @@ require __DIR__ . '/../utils.inc';
 check_reqs('dbgp; !win');
 if (getenv('CIRCLECI') !== false) die("skip on CircleCI");
 ?>
+--EXTENSIONS--
+opcache
 --INI--
+opcache.enable=1
+opcache.enable_cli=1
 xdebug.mode=debug
 xdebug.start_with_request=no
 xdebug.on_demand_debugging_enabled=1
