@@ -61,7 +61,7 @@ typedef struct _xdebug_debugger_settings_t {
 
 	zend_bool     on_demand_debugging_enabled; /* Enable on-demand debugging */
 
-	char         *opcache_policy; /* "shared" (default) or "bypass" */
+	char         *opcache_policy; /* "bypass" (default) or "shared" */
 } xdebug_debugger_settings_t;
 
 PHP_INI_MH(OnUpdateDebugMode);
