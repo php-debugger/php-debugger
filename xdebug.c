@@ -665,7 +665,14 @@ PHP_RINIT_FUNCTION(xdebug)
 			XG_BASE(observer_active) = false;
 			if (!opcache_bypass) {
 				/* The opcodes stay in the shared cache, but no session
-				 * needs the statement handler for this request. */
+				 * needs the statement handler for this request. Note
+				 * that EG(no_extensions) is engine-wide rather than
+				 * specific to this extension, so this also skips the
+				 * statement and function-call hooks of any other Zend
+				 * extension loaded alongside this one for the rest of
+				 * the request. That combination is rare and the trade
+				 * is accepted here, but it is not free. The flag is
+				 * cleared again when a session starts. */
 				EG(no_extensions) = 1;
 			}
 			return SUCCESS;
