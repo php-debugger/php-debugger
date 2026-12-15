@@ -123,6 +123,28 @@ static PHP_INI_MH(OnUpdateStartUponError)
 	return SUCCESS;
 }
 
+/* Store the value as written. OnUpdateString() keeps a pointer into the
+ * zend_string it is handed, so handing it a temporary lower-case copy and
+ * releasing that copy afterwards would leave the setting dangling for
+ * mixed-case values. Case-insensitivity lives in the comparison instead:
+ * xdebug_opcache_policy_is_bypass() uses strcasecmp(). */
+static PHP_INI_MH(OnUpdateOpcachePolicy)
+{
+	if (!new_value) {
+		return FAILURE;
+	}
+
+	if (strcasecmp(ZSTR_VAL(new_value), "shared") != 0 &&
+	    strcasecmp(ZSTR_VAL(new_value), "bypass") != 0) {
+		zend_error(E_WARNING,
+			"Invalid value '%s' for %s. Valid values are 'shared' and 'bypass'",
+			ZSTR_VAL(new_value), ZSTR_VAL(entry->name));
+		return FAILURE;
+	}
+
+	return OnUpdateString(entry, new_value, mh_arg1, mh_arg2, mh_arg3, stage);
+}
+
 #if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
 static PHP_INI_MH(OnUpdateCtrlSocket)
 {
@@ -253,6 +275,7 @@ PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerLong,             OnUpdateLong)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerBool,             OnUpdateBool)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerStartWithRequest, OnUpdateStartWithRequest)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerStartUponError,   OnUpdateStartUponError)
+PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerOpcachePolicy,   OnUpdateOpcachePolicy)
 
 #if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerCtrlSocket,       OnUpdateCtrlSocket)
@@ -293,7 +316,7 @@ PHP_INI_BEGIN()
 	STD_PHP_INI_ENTRY("xdebug.idekey",                  "",                                 PHP_INI_ALL, OnUpdateString, settings.debugger.ide_key_setting,         zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_ENTRY("xdebug.connect_timeout_ms",      "200",                              PHP_INI_ALL, OnUpdateLong,   settings.debugger.connect_timeout_ms,      zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_BOOLEAN("xdebug.on_demand_debugging_enabled", "0",                                PHP_INI_SYSTEM, OnUpdateBool,settings.debugger.on_demand_debugging_enabled,   zend_xdebug_globals, xdebug_globals)
-	STD_PHP_INI_ENTRY("xdebug.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdateString, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
+	STD_PHP_INI_ENTRY("xdebug.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdateOpcachePolicy, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
 
 PHP_INI_END()
 
@@ -329,7 +352,7 @@ static const zend_ini_entry_def php_debugger_ini_entries[] = {
 	STD_PHP_INI_ENTRY("php_debugger.idekey",                  "",                                 PHP_INI_ALL, OnUpdatePhpDebuggerString, settings.debugger.ide_key_setting,         zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_ENTRY("php_debugger.connect_timeout_ms",      "200",                              PHP_INI_ALL, OnUpdatePhpDebuggerLong,   settings.debugger.connect_timeout_ms,      zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_BOOLEAN("php_debugger.on_demand_debugging_enabled", "0",                                PHP_INI_SYSTEM, OnUpdatePhpDebuggerBool,settings.debugger.on_demand_debugging_enabled,   zend_xdebug_globals, xdebug_globals)
-	STD_PHP_INI_ENTRY("php_debugger.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdatePhpDebuggerString, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
+	STD_PHP_INI_ENTRY("php_debugger.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdatePhpDebuggerOpcachePolicy, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
 	{0}
 };
 
@@ -404,9 +427,6 @@ static void xdebug_env_config(void)
 		} else
 		if (strcasecmp(envvar, "on_demand_debugging_enabled") == 0) {
 			name = "xdebug.on_demand_debugging_enabled";
-		} else
-		if (strcasecmp(envvar, "opcache_policy") == 0) {
-			name = "xdebug.opcache_policy";
 		} else
 		if (strcasecmp(envvar, "client_port") == 0) {
 			name = "xdebug.client_port";

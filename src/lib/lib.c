@@ -170,7 +170,7 @@ void xdebug_disable_opcache_optimizer(void)
  * the statements breakpoints are set on. */
 bool xdebug_opcache_policy_is_bypass(void)
 {
-	return XINI_DBG(opcache_policy) && strcmp(XINI_DBG(opcache_policy), "bypass") == 0;
+	return XINI_DBG(opcache_policy) && strcasecmp(XINI_DBG(opcache_policy), "bypass") == 0;
 }
 
 bool xdebug_disable_opcache_for_request(void)
