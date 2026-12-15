@@ -5,10 +5,15 @@ Test for bug #2267: Application slow when debugger is not running VS Code (Windo
 require __DIR__ . '/../utils.inc';
 check_reqs('dbgp; win');
 ?>
+--EXTENSIONS--
+opcache
 --INI--
+opcache.enable=1
+opcache.enable_cli=1
 xdebug.mode=debug
 xdebug.start_with_request=no
 xdebug.on_demand_debugging_enabled=1
+xdebug.opcache_policy=shared
 xdebug.log={TMPFILE:bug02267.txt}
 xdebug.log_level=12
 xdebug.client_host=localhost
@@ -34,7 +39,7 @@ After:  %f
 Diff:   0.00%d
 
 [%d] Log opened at %d-%d-%d %d:%d:%d.%d
-[%d] [Config] INFO: OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected.
+[%d] [Config] INFO: Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and the instrumented variant is shared; set it to 0 to restore the idle fast path.
 [%d] [Step Debug] INFO: Connecting to configured address/port: localhost:9119.
 [%d] [Step Debug] INFO: Connecting to localhost: yes
 [%d] [Step Debug] WARN: Creating socket for 'localhost:9119', WSAPoll success, but error: 0 (19).
