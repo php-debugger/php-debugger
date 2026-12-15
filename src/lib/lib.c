@@ -156,6 +156,11 @@ void xdebug_disable_opcache_optimizer(void)
 	zend_string_release(value);
 }
 
+bool xdebug_opcache_policy_is_bypass(void)
+{
+	return XINI_DBG(opcache_policy) && strcasecmp(XINI_DBG(opcache_policy), "bypass") == 0;
+}
+
 /* Instrumentation is decided per request, but opcache is shared across
  * requests: reusing an op_array cached by a non-instrumented request means
  * breakpoints silently don't bind and stepping skips those functions, while
@@ -168,11 +173,6 @@ void xdebug_disable_opcache_optimizer(void)
  * This also covers the optimizer, which only ever runs while opcache caches a
  * script: with the accelerator off, no optimization pass can shift or remove
  * the statements breakpoints are set on. */
-bool xdebug_opcache_policy_is_bypass(void)
-{
-	return XINI_DBG(opcache_policy) && strcasecmp(XINI_DBG(opcache_policy), "bypass") == 0;
-}
-
 bool xdebug_disable_opcache_for_request(void)
 {
 	zend_string *key = zend_string_init(ZEND_STRL("opcache.enable"), 1);
