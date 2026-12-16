@@ -31,17 +31,24 @@ jobs:
             build-essential autoconf automake libtool re2c bison \
             clang llvm libxml2-dev libsqlite3-dev pkg-config
 
+      - name: Resolve latest stable PHP tag
+        id: php-source
+        run: |
+          PHP_TAG=$(git ls-remote --tags --refs https://github.com/php/php-src.git 'refs/tags/php-${{ matrix.php }}.*' |
+            cut -d/ -f3 | grep -E '^php-[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "tag=${PHP_TAG:?No stable PHP tag found for PHP ${{ matrix.php }}}" >> "$GITHUB_OUTPUT"
+
       - name: Cache PHP build
         uses: actions/cache@v6
         id: php-cache
         with:
           path: ~/php-install
-          key: php-asan-${{ matrix.php }}-${{ hashFiles('.github/workflows/sanitizers.yml') }}
+          key: php-asan-${{ steps.php-source.outputs.tag }}-${{ hashFiles('.github/workflows/sanitizers.yml') }}
 
       - name: Build PHP with sanitizers
         if: steps.php-cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth=1 --branch="PHP-${{ matrix.php }}" \
+          git clone --depth=1 --branch="${{ steps.php-source.outputs.tag }}" \
             https://github.com/php/php-src.git ~/php-src
 
           cd ~/php-src
