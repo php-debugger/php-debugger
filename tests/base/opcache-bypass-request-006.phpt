@@ -1,5 +1,5 @@
 --TEST--
-xdebug_info() does not mention opcache when the request is not instrumented
+xdebug_info() does not report a bypass when the request is not instrumented
 --EXTENSIONS--
 opcache
 --INI--

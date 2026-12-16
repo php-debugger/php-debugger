@@ -24,4 +24,5 @@ foreach ( explode( "\n", $info ) as $line )
 }
 ?>
 --EXPECT--
+OPcache Policy => Bypass (OPcache is turned off for debug requests)
 OPcache is bypassed for this request, so that every file is compiled with debugging information

@@ -1,5 +1,5 @@
 --TEST--
-xdebug_info() does not report a bypass with the shared policy
+xdebug_info() reports the shared policy and no bypass
 --EXTENSIONS--
 opcache
 --INI--
@@ -16,6 +16,14 @@ xdebug_info();
 $info = ob_get_clean();
 
 var_dump( str_contains( $info, 'OPcache is bypassed' ) );
+foreach ( explode( "\n", $info ) as $line )
+{
+	if ( str_starts_with( $line, 'OPcache Policy' ) )
+	{
+		echo $line, "\n";
+	}
+}
 ?>
 --EXPECT--
 bool(false)
+OPcache Policy => Shared (OPcache stays on and reuses one copy compiled for debugging)

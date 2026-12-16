@@ -626,6 +626,19 @@ static void print_diagnostic_log(void)
 }
 
 
+static const char *opcache_policy_in_effect(void)
+{
+	if (xdebug_opcache_policy_is_bypass()) {
+		return "Bypass (OPcache is turned off for debug requests)";
+	}
+
+	if (xdebug_opcache_shared_is_effective()) {
+		return "Shared (OPcache stays on and reuses one copy compiled for debugging)";
+	}
+
+	return "Bypass (xdebug.opcache_policy=shared, but OPcache is not enabled for this request)";
+}
+
 static void print_step_debug_information(void)
 {
 	int is_active;
@@ -643,6 +656,10 @@ static void print_step_debug_information(void)
 			"<tr><td class=\"e\">Debugger</td><td class=\"v\">%s</td>"
 			"<td class=\"d\"><a href=\"%sstep_debug\">" DOCS_LINK_ICON "</a></td></tr>\n",
 				is_active ? "Active" : (XG_DBG(detached) ? "Detached" : "Not Active"), xdebug_lib_docs_base());
+		xdebug_info_printf(
+			"<tr><td class=\"e\">OPcache Policy</td><td class=\"v\">%s</td><td class=\"d\">&nbsp;</td></tr>\n",
+			opcache_policy_in_effect()
+		);
 		if (XG_BASE(opcache_disabled_for_request)) {
 			PUTS("<tr><td class=\"e\">OPcache</td><td class=\"v\">Bypassed for this request, so that every file is compiled with debugging information</td><td class=\"d\">&nbsp;</td></tr>\n");
 		}
@@ -721,6 +738,7 @@ static void print_step_debug_information(void)
 		} else {
 			PUTS("Debugger is not active\n");
 		}
+		xdebug_info_printf("OPcache Policy => %s\n", opcache_policy_in_effect());
 		if (XG_BASE(opcache_disabled_for_request)) {
 			PUTS("OPcache is bypassed for this request, so that every file is compiled with debugging information\n");
 		}
