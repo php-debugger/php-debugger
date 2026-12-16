@@ -124,9 +124,9 @@ static PHP_INI_MH(OnUpdateStartUponError)
 }
 
 /* Store the value as written. OnUpdateString() keeps a pointer into the
- * zend_string it is handed, so handing it a temporary lower-case copy and
- * releasing that copy afterwards would leave the setting dangling for
- * mixed-case values. Case-insensitivity lives in the comparison instead:
+ * zend_string it is handed, so passing a temporary lower-case copy and
+ * releasing that copy would leave the setting pointing at freed memory for
+ * mixed-case values. The check is case-insensitive instead:
  * xdebug_opcache_policy_is_bypass() uses strcasecmp(). */
 static PHP_INI_MH(OnUpdateOpcachePolicy)
 {
@@ -607,10 +607,9 @@ PHP_RINIT_FUNCTION(xdebug)
 	opcache_bypass = !xdebug_opcache_shared_is_effective();
 
 	if (!opcache_bypass && XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG)) {
-		/* Keep one instrumented variant in OPcache. Every request in
-		 * step-debug mode compiles with the same flag, so a later debug
-		 * request cannot reuse an uninstrumented entry and a later
-		 * ordinary request cannot reuse an instrumented one. */
+		/* Keep one compiled copy with debugging support in OPcache. Every
+		 * request in step-debug mode compiles with the same flag, so all
+		 * requests in this mode share the same debug-enabled copy. */
 		CG(compiler_options) = CG(compiler_options) | ZEND_COMPILE_EXTENDED_STMT;
 		xdebug_disable_opcache_optimizer();
 	}
@@ -664,49 +663,46 @@ PHP_RINIT_FUNCTION(xdebug)
 		if (!XINI_DBG(on_demand_debugging_enabled) && !control_socket_active) {
 			XG_BASE(observer_active) = false;
 			if (!opcache_bypass) {
-				/* The opcodes stay in the shared cache, but no session
-				 * needs the statement handler for this request. Note
-				 * that EG(no_extensions) is engine-wide rather than
-				 * specific to this extension, so this also skips the
-				 * statement and function-call hooks of any other Zend
-				 * extension loaded alongside this one for the rest of
-				 * the request. That combination is rare and the trade
-				 * is accepted here, but it is not free. The flag is
-				 * cleared again when a session starts. */
+				/* The compiled code stays in the shared cache, but this
+				 * request has no session, so it does not need the statement
+				 * handler. EG(no_extensions) is set for the whole engine, so
+				 * it also turns off the statement and function-call hooks of
+				 * any other Zend extension loaded alongside this one for the
+				 * rest of the request. That is rare and accepted here. The
+				 * flag is cleared again when a session starts. */
 				EG(no_extensions) = 1;
 			}
 			return SUCCESS;
 		}
 
 		if (opcache_bypass) {
-			/* Instrumenting without a client means OPcache is bypassed for
-			 * every request in this process, not just the debugged ones.
-			 * Say so: on a busy server this is a throughput cliff that is
-			 * otherwise hard to attribute. */
+			/* With no client connected, bypassing OPcache affects every
+			 * request in this process, not just debugged ones. Log it so a
+			 * busy server's slowdown is easy to trace. */
 			if (XINI_DBG(on_demand_debugging_enabled)) {
 				xdebug_log_ex(
 					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-OD",
-					"OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to keep one instrumented cached variant."
+					"OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to let OPcache keep a copy compiled with debugging support and reuse it for later requests."
 				);
 			} else {
 				xdebug_log_ex(
 					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-CS",
-					"OPcache is bypassed for every request because the control socket is polled from the statement handler, which needs each request compiled with debugging instrumentation. Set xdebug.control_socket=no to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to keep one instrumented cached variant."
+					"OPcache is bypassed for every request because the control socket is polled from the statement handler, which needs each request compiled with debugging instrumentation. Set xdebug.control_socket=no to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to let OPcache keep a copy compiled with debugging support and reuse it for later requests."
 				);
 			}
 		} else {
 			/* Shared mode keeps OPcache enabled but leaves the statement
-			 * handler installed for every request. This is the cost that
-			 * makes on-demand debugging and the control socket expensive. */
+			 * handler installed for every request. That is what makes
+			 * on-demand debugging and the control socket expensive. */
 			if (XINI_DBG(on_demand_debugging_enabled)) {
 				xdebug_log_ex(
 					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-OD",
-					"Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and the instrumented variant is shared; set it to 0 to restore the idle fast path."
+					"Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and reuses one copy compiled with debugging support; set it to 0 so requests without a debugger keep the normal OPcache speed."
 				);
 			} else {
 				xdebug_log_ex(
 					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-CS",
-					"Every request is compiled with debugging instrumentation because the control socket is polled from the statement handler. OPcache stays enabled and the instrumented variant is shared; set xdebug.control_socket=no to restore the idle fast path."
+					"Every request is compiled with debugging instrumentation because the control socket is polled from the statement handler. OPcache stays enabled and reuses one copy compiled with debugging support; set xdebug.control_socket=no so requests without a debugger keep the normal OPcache speed."
 				);
 			}
 		}

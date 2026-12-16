@@ -20,4 +20,4 @@ echo file_get_contents( $logFileName );
 @unlink( $logFileName );
 ?>
 --EXPECTF--
-%A[Config] INFO: Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and the instrumented variant is shared; set it to 0 to restore the idle fast path.%A
+%A[Config] INFO: Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and reuses one copy compiled with debugging support; set it to 0 so requests without a debugger keep the normal OPcache speed.%A

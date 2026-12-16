@@ -209,11 +209,10 @@ static bool xdebug_ini_entry_is_true(const char *name, size_t name_len)
 }
 
 /* Whether OPcache will actually cache scripts for this request. This
- * mirrors OPcache's own startup check: opcache.enable must be on, and the
- * cli and phpdbg SAPIs — OPcache's accel_sapi_is_cli() set, which notably
- * excludes cli-server — additionally require opcache.enable_cli. When
- * OPcache is not loaded at all, neither directive exists and this returns
- * false. */
+ * matches OPcache's own startup check: opcache.enable must be on, and the
+ * cli and phpdbg SAPIs (OPcache's accel_sapi_is_cli() set, which does not
+ * include cli-server) also require opcache.enable_cli. If OPcache is not
+ * loaded at all, neither directive exists and this returns false. */
 bool xdebug_opcache_is_enabled_for_request(void)
 {
 	if (!xdebug_ini_entry_is_true(ZEND_STRL("opcache.enable"))) {
@@ -231,10 +230,9 @@ bool xdebug_opcache_is_enabled_for_request(void)
 }
 
 /* The shared policy only applies when OPcache is enabled for the request.
- * Without a shared cache there is nothing to share a variant in, so the
- * request falls back to the bypass behaviour: it recompiles per request
- * rather than forcing EXT_STMT opcodes and dropping the optimizer for
- * nothing. */
+ * Without a shared cache there is nothing to reuse, so the request falls
+ * back to bypass: it recompiles the files for this request instead of
+ * adding EXT_STMT opcodes and losing the optimizer for nothing. */
 bool xdebug_opcache_shared_is_effective(void)
 {
 	return !xdebug_opcache_policy_is_bypass() && xdebug_opcache_is_enabled_for_request();

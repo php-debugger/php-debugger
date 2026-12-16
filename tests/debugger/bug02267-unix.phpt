@@ -35,7 +35,7 @@ After:  %f
 Diff:   0.00%d
 
 [%d] Log opened at %d-%d-%d %d:%d:%d.%d
-[%d] [Config] INFO: OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to keep one instrumented cached variant.
+[%d] [Config] INFO: OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to let OPcache keep a copy compiled with debugging support and reuse it for later requests.
 [%d] [Step Debug] INFO: Connecting to configured address/port: localhost:9119.
 [%d] [Step Debug] INFO: Connecting to localhost: yes
 [%d] [Step Debug] WARN: Creating socket for 'localhost:9119', poll success, but error: %s
