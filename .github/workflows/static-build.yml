@@ -19,15 +19,6 @@ on:
       - '.github/scripts/resolve-php-sources.py'
       - '.github/scripts/fetch-php-source.sh'
 
-permissions:
-  contents: read
-
-# A newer push to a pull request supersedes its older run; other runs
-# (pushes, manual runs) each get their own group, so none is dropped
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   static-build:
     name: "Static — PHP ${{ matrix.php }}"
@@ -39,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout extension
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           path: ext-src
 
