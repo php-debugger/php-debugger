@@ -28,34 +28,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential autoconf automake libtool \
+            build-essential autoconf automake libtool re2c bison \
             clang llvm libxml2-dev libsqlite3-dev pkg-config
 
-      # The latest php.net release of this PHP version, as the release
-      # workflow builds against
-      - name: Resolve PHP source
+      - name: Resolve latest stable PHP tag
         id: php-source
         run: |
-          SOURCE=$(python3 .github/scripts/resolve-php-sources.py "${{ matrix.php }}" | jq -c '.["${{ matrix.php }}"]')
-          echo "version=$(jq -r .version <<<"$SOURCE")" >> "$GITHUB_OUTPUT"
-          echo "url=$(jq -r .url <<<"$SOURCE")" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(jq -r .sha256 <<<"$SOURCE")" >> "$GITHUB_OUTPUT"
+          PHP_TAG=$(git ls-remote --tags --refs https://github.com/php/php-src.git 'refs/tags/php-${{ matrix.php }}.*' |
+            cut -d/ -f3 | grep -E '^php-[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "tag=${PHP_TAG:?No stable PHP tag found for PHP ${{ matrix.php }}}" >> "$GITHUB_OUTPUT"
 
-      # Keyed on the exact PHP release, so a new patch release is built afresh
       - name: Cache PHP build
         uses: actions/cache@v6
         id: php-cache
         with:
           path: ~/php-install
-          key: php-asan-${{ steps.php-source.outputs.version }}-${{ hashFiles('.github/workflows/sanitizers.yml') }}
+          key: php-asan-${{ steps.php-source.outputs.tag }}-${{ hashFiles('.github/workflows/sanitizers.yml') }}
 
       - name: Build PHP with sanitizers
         if: steps.php-cache.outputs.cache-hit != 'true'
         run: |
-          # The release tarball ships configure and the generated sources:
-          # no buildconf, bison or re2c needed
-          sh .github/scripts/fetch-php-source.sh "${{ steps.php-source.outputs.url }}" "${{ steps.php-source.outputs.sha256 }}" ~/php-src
+          git clone --depth=1 --branch="${{ steps.php-source.outputs.tag }}" \
+            https://github.com/php/php-src.git ~/php-src
+
           cd ~/php-src
+          ./buildconf --force
 
           CC=clang CXX=clang++ \
           ./configure \

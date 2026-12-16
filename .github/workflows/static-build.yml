@@ -8,16 +8,12 @@ on:
       - 'php_php_debugger.h'
       - 'xdebug.c'
       - '.github/workflows/static-build.yml'
-      - '.github/scripts/resolve-php-sources.py'
-      - '.github/scripts/fetch-php-source.sh'
   pull_request:
     paths:
       - 'config.m4'
       - 'php_php_debugger.h'
       - 'xdebug.c'
       - '.github/workflows/static-build.yml'
-      - '.github/scripts/resolve-php-sources.py'
-      - '.github/scripts/fetch-php-source.sh'
 
 jobs:
   static-build:
@@ -37,16 +33,20 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          # No bison or re2c: the release tarball ships the generated sources
-          sudo apt-get install -y build-essential autoconf automake libtool \
+          sudo apt-get install -y build-essential autoconf automake libtool re2c bison \
             libxml2-dev libsqlite3-dev pkg-config
 
-      # The latest php.net release of this PHP version, as the release
-      # workflow builds against
-      - name: Download PHP source
+      - name: Resolve latest stable PHP tag
+        id: php-source
         run: |
-          SOURCE=$(python3 ext-src/.github/scripts/resolve-php-sources.py "${{ matrix.php }}" | jq -c '.["${{ matrix.php }}"]')
-          sh ext-src/.github/scripts/fetch-php-source.sh "$(jq -r .url <<<"$SOURCE")" "$(jq -r .sha256 <<<"$SOURCE")" ~/php-src
+          PHP_TAG=$(git ls-remote --tags --refs https://github.com/php/php-src.git 'refs/tags/php-${{ matrix.php }}.*' |
+            cut -d/ -f3 | grep -E '^php-[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "tag=${PHP_TAG:?No stable PHP tag found for PHP ${{ matrix.php }}}" >> "$GITHUB_OUTPUT"
+
+      - name: Clone PHP source
+        run: |
+          git clone --depth=1 --branch="${{ steps.php-source.outputs.tag }}" \
+            https://github.com/php/php-src.git ~/php-src
 
       - name: Copy extension into php-src
         run: |
