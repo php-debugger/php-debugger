@@ -17,7 +17,9 @@ if (!extension_loaded('zend opcache')) { echo 'skip: opcache extension not avail
  * flag requires on_demand off, and from there xdebug_break() and
  * xdebug_connect_to_client() are rejected and start_upon_error has no
  * error callback installed, so no single-request path reaches the clear.
- * The clear remains as a guard for multi-request processes. */
+ * The clear only matters in FrankenPHP worker mode, where setup runs once
+ * per worker. PHP resets EG(no_extensions) at the start of each ordinary
+ * request, including FPM. The FrankenPHP worker tests cover that path. */
 require dirname(__FILE__) . '/../debugger/dbgp/dbgpclient.php';
 
 $filename = dirname(__FILE__) . '/opcache-shared-request-007.inc';

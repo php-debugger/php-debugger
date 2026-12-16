@@ -726,7 +726,11 @@ void xdebug_mark_debug_connection_active(void)
 	XG_DBG(remote_connection_pid) = xdebug_get_pid();
 	/* Activate observer when debugger connects (including mid-request via xdebug_connect_to_client) */
 	XG_BASE(observer_active) = 1;
-	/* A session is now active: let the engine call the statement handler. */
+	/* A session is now active: let the engine call the statement handler.
+	 * PHP resets EG(no_extensions) at the start of each ordinary request, so
+	 * this reset matters in long-lived workers such as FrankenPHP worker
+	 * mode, where setup runs once per worker. Without it, the flag would
+	 * stay set for later requests handled by that worker. */
 	EG(no_extensions) = 0;
 }
 
