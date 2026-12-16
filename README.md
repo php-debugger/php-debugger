@@ -45,10 +45,11 @@ application, the smaller the share of the work the debugger touches.
 
 ### OPcache
 
-**If you debug with OPcache on, set `xdebug.opcache_policy=shared`.** One
-instrumented variant is cached in OPcache and reused. The default `bypass` disables
-OPcache for instrumented requests, so every debug request recompiles every included
-file into its own heap. Roughly, on a large codebase:
+**If you debug with OPcache on, consider `xdebug.opcache_policy=shared`.** With
+`shared`, OPcache keeps one compiled copy with debugging support and reuses it
+across requests. The default `bypass` turns OPcache off for requests sent to the
+debugger, so every debug request recompiles every included file into its own heap.
+Roughly, on a large codebase:
 
 |                                     | `bypass` (default) | `shared`              |
 |-------------------------------------|-------------------:|----------------------:|
@@ -56,13 +57,13 @@ file into its own heap. Roughly, on a large codebase:
 | Breakpoint pause                    |           baseline |   ~2–3× faster        |
 | Idle cost, nobody debugging         |          baseline |  small increase* |
 
-\*A few percent on a typical request, more on loop-heavy synthetic code, where
-losing the optimizer hurts most. Figures vary by workload, so test both settings
-on yours and keep the one that suits you. `shared` is opt-in for that idle cost.
-It also requires every request sharing one OPcache to use the same
-instrumentation mode — do not mix `xdebug.mode=off` and
-`xdebug.mode=debug`, or pools with and without the extension, in one OPcache.
-Use `bypass` for those installations.
+\*A few percent on a typical request, and more on loop-heavy synthetic code where
+the optimizer does more work. Results vary with the workload, so try both settings
+and keep the one that works better for you. `shared` is opt-in because of that
+extra work when no debugger is connected. It also requires every request that
+shares one OPcache to use the same debugging mode. Do not mix `xdebug.mode=off`
+and `xdebug.mode=debug`, or pools with and without the extension, in one OPcache.
+Use `bypass` for those setups.
 
 ## Installation
 
