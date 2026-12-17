@@ -22,7 +22,7 @@ $cacheDir = getTmpFile( 'opcache-bypass-request-007-cache' );
 $null = substr( PHP_OS, 0, 3 ) == 'WIN' ? 'NUL' : '/dev/null';
 $opcacheOptions = '-d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.file_cache=' . escapeshellarg( $cacheDir );
 $primeCommand = getenv( 'TEST_PHP_EXECUTABLE' ) . ' ' . getenv( 'TEST_PHP_ARGS' ) . ' ' . $opcacheOptions
-	. ' -d xdebug.mode=debug -d xdebug.start_with_request=no -d xdebug.on_demand_debugging_enabled=0 '
+	. ' -d xdebug.mode=debug -d xdebug.start_with_request=no -d xdebug.on_demand_debugging_enabled=0 -d xdebug.opcache_policy=bypass '
 	. escapeshellarg( $filename ) . " > {$null} 2>&1";
 exec( $primeCommand );
 
@@ -45,6 +45,7 @@ dbgpRunFile( $filename, $commands, array(
 	'xdebug.mode' => 'debug',
 	'xdebug.start_with_request' => 'trigger',
 	'xdebug.on_demand_debugging_enabled' => 1,
+	'xdebug.opcache_policy' => 'bypass',
 ) );
 
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $cacheDir, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry )

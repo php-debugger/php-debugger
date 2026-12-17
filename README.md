@@ -43,6 +43,28 @@ The synthetic benchmark is the worst case: tight loops of function calls and lit
 else, so the per-call cost has nowhere to hide. The closer you get to a real
 application, the smaller the share of the work the debugger touches.
 
+### OPcache
+
+**If you debug with OPcache on, consider `xdebug.opcache_policy=shared`.** With
+`shared`, OPcache keeps one compiled copy with debugging support and reuses it
+across requests. The default `bypass` turns OPcache off for requests sent to the
+debugger, so every debug request recompiles every included file into its own heap.
+Roughly, on a large codebase:
+
+|                                     | `bypass` (default) | `shared`              |
+|-------------------------------------|-------------------:|----------------------:|
+| Memory during a debug session       |           baseline |      ~10× less memory |
+| Breakpoint pause                    |           baseline |   ~2–3× faster        |
+| Idle cost, nobody debugging         |          baseline |  small increase* |
+
+\*A few percent on a typical request, and more on loop-heavy synthetic code where
+the optimizer does more work. Results vary with the workload, so try both settings
+and keep the one that works better for you. `shared` is opt-in because of that
+extra work when no debugger is connected. It also requires every request that
+shares one OPcache to use the same debugging mode. Do not mix `xdebug.mode=off`
+and `xdebug.mode=debug`, or pools with and without the extension, in one OPcache.
+Use `bypass` for those setups.
+
 ## Installation
 
 **Requirements:** PHP 8.2, 8.3, 8.4, 8.5, or 8.6.

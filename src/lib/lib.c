@@ -156,6 +156,11 @@ void xdebug_disable_opcache_optimizer(void)
 	zend_string_release(value);
 }
 
+bool xdebug_opcache_policy_is_bypass(void)
+{
+	return XINI_DBG(opcache_policy) && strcasecmp(XINI_DBG(opcache_policy), "bypass") == 0;
+}
+
 /* Instrumentation is decided per request, but opcache is shared across
  * requests: reusing an op_array cached by a non-instrumented request means
  * breakpoints silently don't bind and stepping skips those functions, while
@@ -184,6 +189,53 @@ bool xdebug_disable_opcache_for_request(void)
 	zend_string_release(value);
 
 	return disabled;
+}
+
+static bool xdebug_ini_entry_is_true(const char *name, size_t name_len)
+{
+	zend_string *key = zend_string_init(name, name_len, 1);
+	zend_ini_entry *entry = zend_hash_find_ptr(EG(ini_directives), key);
+	bool enabled;
+
+	zend_string_release(key);
+
+	if (!entry || !entry->value) {
+		return false;
+	}
+
+	enabled = zend_ini_parse_bool(entry->value);
+
+	return enabled;
+}
+
+/* Whether OPcache will actually cache scripts for this request. This
+ * matches OPcache's own startup check: opcache.enable must be on, and the
+ * cli and phpdbg SAPIs (OPcache's accel_sapi_is_cli() set, which does not
+ * include cli-server) also require opcache.enable_cli. If OPcache is not
+ * loaded at all, neither directive exists and this returns false. */
+bool xdebug_opcache_is_enabled_for_request(void)
+{
+	if (!xdebug_ini_entry_is_true(ZEND_STRL("opcache.enable"))) {
+		return false;
+	}
+
+	if (strcmp(sapi_module.name, "cli") == 0 ||
+	    strcmp(sapi_module.name, "phpdbg") == 0) {
+		if (!xdebug_ini_entry_is_true(ZEND_STRL("opcache.enable_cli"))) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/* The shared policy only applies when OPcache is enabled for the request.
+ * Without a shared cache there is nothing to reuse, so the request falls
+ * back to bypass: it recompiles the files for this request instead of
+ * adding EXT_STMT opcodes and losing the optimizer for nothing. */
+bool xdebug_opcache_shared_is_effective(void)
+{
+	return !xdebug_opcache_policy_is_bypass() && xdebug_opcache_is_enabled_for_request();
 }
 
 static int xdebug_lib_set_mode_item(const char *mode, int len)

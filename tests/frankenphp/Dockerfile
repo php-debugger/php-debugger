@@ -37,13 +37,14 @@ FROM dunglas/frankenphp:1-php8.4
 COPY --from=build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
 
 # Load as a Zend extension (not a regular extension).
-# Host / port are overridable at `docker run` time via env vars (see below)
-# — PHP INI does not support `${VAR:default}` bash-style fallback, so we
-# substitute at container startup via a tiny entrypoint instead.
+# Host, port, and OPcache policy can be overridden when starting the container
+# with environment variables. PHP INI does not support `${VAR:default}`
+# fallback, so the entrypoint substitutes them before FrankenPHP starts.
 RUN { \
       echo 'zend_extension=php_debugger.so'; \
       echo 'xdebug.mode=debug'; \
       echo 'xdebug.start_with_request=trigger'; \
+      echo 'xdebug.opcache_policy=bypass'; \
       echo 'xdebug.client_host=host.docker.internal'; \
       echo 'xdebug.client_port=9003'; \
       echo 'xdebug.discover_client_host=0'; \

@@ -16,7 +16,8 @@
 #   tests/frankenphp/run-worker-tests.sh
 #
 # Environment overrides: IMAGE, HTTP_PORT, DBGP_PORT, POISON_REQUESTS,
-# TRIGGER_REQUESTS, SKIP_BUILD=1 (reuse an already built image).
+# TRIGGER_REQUESTS, OPCACHE_POLICY (bypass or shared), SKIP_BUILD=1 (reuse an
+# already built image).
 
 set -euo pipefail
 
@@ -25,6 +26,7 @@ HTTP_PORT="${HTTP_PORT:-8081}"
 DBGP_PORT="${DBGP_PORT:-9004}"
 POISON_REQUESTS="${POISON_REQUESTS:-200}"
 TRIGGER_REQUESTS="${TRIGGER_REQUESTS:-5}"
+OPCACHE_POLICY="${OPCACHE_POLICY:-bypass}"
 CONTAINER="php-debugger-frankenphp-test"
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -56,10 +58,17 @@ finally:
     s.close()
 EOF
 
+case "$OPCACHE_POLICY" in
+	bypass|shared) ;;
+	*) fail "OPCACHE_POLICY must be bypass or shared (got '$OPCACHE_POLICY')" ;;
+esac
+
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
 	echo "==> building $IMAGE"
 	docker build -q -f tests/frankenphp/Dockerfile -t "$IMAGE" . >/dev/null
 fi
+
+echo "==> xdebug.opcache_policy=$OPCACHE_POLICY"
 
 # Starts a fresh worker plus a fresh DBGp listener, so no state leaks between
 # scenarios. Echoes the listener log path.
@@ -78,11 +87,14 @@ start_worker() {
 		--add-host=host.docker.internal:host-gateway \
 		-e XDEBUG_CLIENT_HOST=host.docker.internal \
 		-e XDEBUG_CLIENT_PORT="$DBGP_PORT" \
+		-e XDEBUG_OPCACHE_POLICY="$OPCACHE_POLICY" \
 		"$IMAGE" >/dev/null
 
 	local i
 	for i in $(seq 1 60); do
 		if curl -fsS -o /dev/null "http://localhost:$HTTP_PORT/" 2>/dev/null; then
+			docker exec "$CONTAINER" grep -qx "xdebug.opcache_policy=$OPCACHE_POLICY" /usr/local/etc/php/conf.d/zz-php-debugger.ini \
+				|| fail "worker did not apply xdebug.opcache_policy=$OPCACHE_POLICY"
 			return 0
 		fi
 		sleep 1

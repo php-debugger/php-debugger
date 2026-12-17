@@ -18,8 +18,12 @@ concurrency:
 jobs:
     worker-mode:
         runs-on: ubuntu-latest
-        name: "Worker mode"
+        name: "Worker mode (${{ matrix.opcache_policy }})"
         timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                opcache_policy: [bypass, shared]
         steps:
             -   name: Checkout
                 uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,3 +33,4 @@ jobs:
                 env:
                     HTTP_PORT: 8080
                     DBGP_PORT: 9003
+                    OPCACHE_POLICY: ${{ matrix.opcache_policy }}

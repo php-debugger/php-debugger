@@ -23,6 +23,7 @@ $commands = array(
 dbgpRunFile( $filename, $commands, array(
 	'opcache.enable' => 1,
 	'opcache.enable_cli' => 1,
+	'xdebug.opcache_policy' => 'bypass',
 	'xdebug.on_demand_debugging_enabled' => 0,
 ) );
 ?>

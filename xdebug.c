@@ -123,6 +123,28 @@ static PHP_INI_MH(OnUpdateStartUponError)
 	return SUCCESS;
 }
 
+/* Store the value as written. OnUpdateString() keeps a pointer into the
+ * zend_string it is handed, so passing a temporary lower-case copy and
+ * releasing that copy would leave the setting pointing at freed memory for
+ * mixed-case values. The check is case-insensitive instead:
+ * xdebug_opcache_policy_is_bypass() uses strcasecmp(). */
+static PHP_INI_MH(OnUpdateOpcachePolicy)
+{
+	if (!new_value) {
+		return FAILURE;
+	}
+
+	if (strcasecmp(ZSTR_VAL(new_value), "shared") != 0 &&
+	    strcasecmp(ZSTR_VAL(new_value), "bypass") != 0) {
+		zend_error(E_WARNING,
+			"Invalid value '%s' for %s. Valid values are 'shared' and 'bypass'",
+			ZSTR_VAL(new_value), ZSTR_VAL(entry->name));
+		return FAILURE;
+	}
+
+	return OnUpdateString(entry, new_value, mh_arg1, mh_arg2, mh_arg3, stage);
+}
+
 #if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
 static PHP_INI_MH(OnUpdateCtrlSocket)
 {
@@ -253,6 +275,7 @@ PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerLong,             OnUpdateLong)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerBool,             OnUpdateBool)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerStartWithRequest, OnUpdateStartWithRequest)
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerStartUponError,   OnUpdateStartUponError)
+PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerOpcachePolicy,   OnUpdateOpcachePolicy)
 
 #if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
 PHP_DEBUGGER_INI_WRAPPER(OnUpdatePhpDebuggerCtrlSocket,       OnUpdateCtrlSocket)
@@ -293,6 +316,7 @@ PHP_INI_BEGIN()
 	STD_PHP_INI_ENTRY("xdebug.idekey",                  "",                                 PHP_INI_ALL, OnUpdateString, settings.debugger.ide_key_setting,         zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_ENTRY("xdebug.connect_timeout_ms",      "200",                              PHP_INI_ALL, OnUpdateLong,   settings.debugger.connect_timeout_ms,      zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_BOOLEAN("xdebug.on_demand_debugging_enabled", "0",                                PHP_INI_SYSTEM, OnUpdateBool,settings.debugger.on_demand_debugging_enabled,   zend_xdebug_globals, xdebug_globals)
+	STD_PHP_INI_ENTRY("xdebug.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdateOpcachePolicy, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
 
 PHP_INI_END()
 
@@ -328,6 +352,7 @@ static const zend_ini_entry_def php_debugger_ini_entries[] = {
 	STD_PHP_INI_ENTRY("php_debugger.idekey",                  "",                                 PHP_INI_ALL, OnUpdatePhpDebuggerString, settings.debugger.ide_key_setting,         zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_ENTRY("php_debugger.connect_timeout_ms",      "200",                              PHP_INI_ALL, OnUpdatePhpDebuggerLong,   settings.debugger.connect_timeout_ms,      zend_xdebug_globals, xdebug_globals)
 	STD_PHP_INI_BOOLEAN("php_debugger.on_demand_debugging_enabled", "0",                                PHP_INI_SYSTEM, OnUpdatePhpDebuggerBool,settings.debugger.on_demand_debugging_enabled,   zend_xdebug_globals, xdebug_globals)
+	STD_PHP_INI_ENTRY("php_debugger.opcache_policy",          "bypass",                           PHP_INI_SYSTEM, OnUpdatePhpDebuggerOpcachePolicy, settings.debugger.opcache_policy,          zend_xdebug_globals, xdebug_globals)
 	{0}
 };
 
@@ -553,6 +578,7 @@ PHP_RINIT_FUNCTION(xdebug)
 	char *found_trigger_value = NULL;
 	int debug_requested;
 	int connected;
+	bool opcache_bypass;
 
 #if defined(ZTS) && defined(COMPILE_DL_PHP_DEBUGGER)
 	ZEND_TSRMLS_CACHE_UPDATE();
@@ -577,6 +603,16 @@ PHP_RINIT_FUNCTION(xdebug)
 	xdebug_init_auto_globals();
 
 	xdebug_base_rinit();
+
+	opcache_bypass = !xdebug_opcache_shared_is_effective();
+
+	if (!opcache_bypass && XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG)) {
+		/* Keep one compiled copy with debugging support in OPcache. Every
+		 * request in step-debug mode compiles with the same flag, so all
+		 * requests in this mode share the same debug-enabled copy. */
+		CG(compiler_options) = CG(compiler_options) | ZEND_COMPILE_EXTENDED_STMT;
+		xdebug_disable_opcache_optimizer();
+	}
 
 	/* Check early if debugging could be requested this request.
 	 * Determines whether to enable the observer and attempt early connection.
@@ -626,23 +662,49 @@ PHP_RINIT_FUNCTION(xdebug)
 
 		if (!XINI_DBG(on_demand_debugging_enabled) && !control_socket_active) {
 			XG_BASE(observer_active) = false;
+			if (!opcache_bypass) {
+				/* The compiled code stays in the shared cache, but this
+				 * request has no session, so it does not need the statement
+				 * handler. EG(no_extensions) is set for the whole engine, so
+				 * it also turns off the statement and function-call hooks of
+				 * any other Zend extension loaded alongside this one for the
+				 * rest of the request. That is rare and accepted here. The
+				 * flag is cleared again when a session starts. */
+				EG(no_extensions) = 1;
+			}
 			return SUCCESS;
 		}
 
-		/* Instrumenting without a client means OPcache is bypassed for every
-		 * request in this process, not just the debugged ones. Say so: on a
-		 * busy server this is a throughput cliff that is otherwise hard to
-		 * attribute. */
-		if (XINI_DBG(on_demand_debugging_enabled)) {
-			xdebug_log_ex(
-				XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-OD",
-				"OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected."
-			);
+		if (opcache_bypass) {
+			/* With no client connected, bypassing OPcache affects every
+			 * request in this process, not just debugged ones. Log it so a
+			 * busy server's slowdown is easy to trace. */
+			if (XINI_DBG(on_demand_debugging_enabled)) {
+				xdebug_log_ex(
+					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-OD",
+					"OPcache is bypassed for every request because xdebug.on_demand_debugging_enabled=1 needs each request compiled with debugging instrumentation. Set it to 0 to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to let OPcache keep a copy compiled with debugging support and reuse it for later requests."
+				);
+			} else {
+				xdebug_log_ex(
+					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-CS",
+					"OPcache is bypassed for every request because the control socket is polled from the statement handler, which needs each request compiled with debugging instrumentation. Set xdebug.control_socket=no to keep OPcache active when no debugging client is connected. Set xdebug.opcache_policy=shared to let OPcache keep a copy compiled with debugging support and reuse it for later requests."
+				);
+			}
 		} else {
-			xdebug_log_ex(
-				XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-CS",
-				"OPcache is bypassed for every request because the control socket is polled from the statement handler, which needs each request compiled with debugging instrumentation. Set xdebug.control_socket=no to keep OPcache active when no debugging client is connected."
-			);
+			/* Shared mode keeps OPcache enabled but leaves the statement
+			 * handler installed for every request. That is what makes
+			 * on-demand debugging and the control socket expensive. */
+			if (XINI_DBG(on_demand_debugging_enabled)) {
+				xdebug_log_ex(
+					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-OD",
+					"Every request is compiled with debugging instrumentation because xdebug.on_demand_debugging_enabled=1 needs the statement handler. OPcache stays enabled and reuses one copy compiled with debugging support; set it to 0 so requests without a debugger keep the normal OPcache speed."
+				);
+			} else {
+				xdebug_log_ex(
+					XLOG_CHAN_CONFIG, XLOG_INFO, "OPCACHE-CS",
+					"Every request is compiled with debugging instrumentation because the control socket is polled from the statement handler. OPcache stays enabled and reuses one copy compiled with debugging support; set xdebug.control_socket=no so requests without a debugger keep the normal OPcache speed."
+				);
+			}
 		}
 		XG_BASE(statement_handler_enabled) = false;
 	}
