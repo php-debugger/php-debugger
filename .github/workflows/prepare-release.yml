@@ -54,13 +54,16 @@ jobs:
                         exit 1
                     fi
 
+                    # package.xml lets `pecl install` (and mlocati/docker-php-extension-installer) build the extension
+                    php contrib/package-xml.php > package.xml
+
                     git config user.name "github-actions[bot]"
                     git config user.email "github-actions[bot]@users.noreply.github.com"
 
-                    if git diff --quiet -- php_xdebug.h; then
+                    if git diff --quiet -- php_xdebug.h package.xml; then
                         echo "php_xdebug.h already at version ${VERSION}, nothing to commit."
                     else
-                        git add php_xdebug.h
+                        git add php_xdebug.h package.xml
                         git commit -m "chore: update version number to ${VERSION}"
 
                         for attempt in 1 2 3 4 5; do
