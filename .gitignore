@@ -94,6 +94,7 @@ phpt.*
 !generate_summary.php
 !tests/debugger/dbgp/dbgpclient.php
 !tests/debugger/dbgp/dbgp-emulator.php
+!contrib/package-xml.php
 tests/ctest/*.o
 tests/ctest/afl-test-*
 tests/ctest/ctest

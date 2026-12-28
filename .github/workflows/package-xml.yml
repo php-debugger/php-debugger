@@ -1,0 +1,39 @@
+name: package.xml
+
+# Generates package.xml from the current tree, packs it and builds the extension
+# from the tarball, so a source file missing from the list is caught before a release.
+
+on:
+    push:
+        branches:
+            - main
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    pecl:
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            -   name: Setup PHP
+                uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+                with:
+                    php-version: '8.4'
+                    coverage: none
+                    tools: pecl
+
+            -   name: Build a PECL package and install it from the tarball
+                run: |
+                    php contrib/package-xml.php > package.xml
+                    pecl package package.xml
+                    sudo pecl install php_debugger-*.tgz
+
+            -   name: Check that the extension loads
+                run: php -d zend_extension=php_debugger.so -v 2>&1 | grep 'with PHP Debugger'

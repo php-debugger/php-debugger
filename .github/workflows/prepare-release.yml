@@ -60,7 +60,11 @@ jobs:
                     if git diff --quiet -- php_xdebug.h; then
                         echo "php_xdebug.h already at version ${VERSION}, nothing to commit."
                     else
-                        git add php_xdebug.h
+                        # package.xml lets `pecl install` (and mlocati/docker-php-extension-installer)
+                        # build the extension. It is generated only together with a version bump, so
+                        # rerunning with the same version changes nothing.
+                        php contrib/package-xml.php > package.xml
+                        git add php_xdebug.h package.xml
                         git commit -m "chore: update version number to ${VERSION}"
 
                         for attempt in 1 2 3 4 5; do
@@ -77,6 +81,12 @@ jobs:
                                 git rebase --abort
                                 echo "::error::Rebase onto origin/main hit a conflict (likely another concurrent version bump touching php_xdebug.h) — resolve manually and rerun"
                                 exit 1
+                            fi
+                            # main may have gained source files: refresh the file list in the bump commit
+                            php contrib/package-xml.php > package.xml
+                            if ! git diff --quiet -- package.xml; then
+                                git add package.xml
+                                git commit --amend --no-edit
                             fi
                         done
                     fi
