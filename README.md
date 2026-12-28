@@ -180,6 +180,11 @@ through code in a terminal yourself.
 | Profiling                    | ❌ removed       | ✅      |
 | Tracing                      | ❌ removed       | ✅      |
 
+The removed modes (`develop`, `coverage`, `gcstats`, `profile` and `trace`) are accepted
+in `xdebug.mode` and `XDEBUG_MODE` and ignored, so `debug,develop` enables step debugging.
+A value that names only removed modes is ignored with a warning: `xdebug.mode` falls back
+to `debug`, and `XDEBUG_MODE` falls back to `xdebug.mode`.
+
 ## Documentation
 
 Everything else — configuration, troubleshooting and the full reference — is at

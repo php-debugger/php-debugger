@@ -238,47 +238,100 @@ bool xdebug_opcache_shared_is_effective(void)
 	return !xdebug_opcache_policy_is_bypass() && xdebug_opcache_is_enabled_for_request();
 }
 
-static int xdebug_lib_set_mode_item(const char *mode, int len)
-{
-	if (strncmp(mode, "off", len) == 0) {
-		xdebug_global_mode |= XDEBUG_MODE_OFF;
-		return 1;
-	}
-	if (strncmp(mode, "debug", len) == 0) {
-		xdebug_global_mode |= XDEBUG_MODE_STEP_DEBUG;
-		return 1;
-	}
+#define XDEBUG_MODE_ITEM_INVALID     0
+#define XDEBUG_MODE_ITEM_SUPPORTED   1
+#define XDEBUG_MODE_ITEM_REMOVED     2
 
-	return 0;
+/* Whether the 'len' bytes at 'mode' are exactly 'name'. strncmp() alone would
+ * also match any prefix of 'name', so that 'd' or 't' would be accepted. */
+static bool xdebug_lib_mode_item_is(const char *mode, size_t len, const char *name)
+{
+	return len == strlen(name) && strncmp(mode, name, len) == 0;
 }
 
-static int xdebug_lib_set_mode_from_setting(const char *mode)
+static int xdebug_lib_set_mode_item(const char *mode, size_t len, bool *seen_off)
 {
-	const char *mode_ptr = mode;
-	const char *comma    = NULL;
-	int         errors   = 0;
+	/* An empty item, from an empty setting or a stray comma, is accepted and
+	 * enables nothing */
+	if (len == 0) {
+		return XDEBUG_MODE_ITEM_SUPPORTED;
+	}
+
+	if (xdebug_lib_mode_item_is(mode, len, "off")) {
+		xdebug_global_mode |= XDEBUG_MODE_OFF;
+		*seen_off = true;
+		return XDEBUG_MODE_ITEM_SUPPORTED;
+	}
+	if (xdebug_lib_mode_item_is(mode, len, "debug")) {
+		xdebug_global_mode |= XDEBUG_MODE_STEP_DEBUG;
+		return XDEBUG_MODE_ITEM_SUPPORTED;
+	}
+
+	/* Modes that Xdebug has but this fork removed. They are accepted and
+	 * ignored, so that a value such as 'debug,develop' (which VS Code's PHP
+	 * Debug sets in XDEBUG_MODE) still enables step debugging instead of being
+	 * rejected as a whole. */
+	if (
+		xdebug_lib_mode_item_is(mode, len, "develop") ||
+		xdebug_lib_mode_item_is(mode, len, "coverage") ||
+		xdebug_lib_mode_item_is(mode, len, "gcstats") ||
+		xdebug_lib_mode_item_is(mode, len, "profile") ||
+		xdebug_lib_mode_item_is(mode, len, "trace")
+	) {
+		return XDEBUG_MODE_ITEM_REMOVED;
+	}
+
+	return XDEBUG_MODE_ITEM_INVALID;
+}
+
+/* Parses 'mode' into xdebug_global_mode. Returns whether every item is valid.
+ * Sets 'only_removed' when the value names a removed mode but neither 'debug'
+ * nor 'off', so that the caller can fall back instead of turning the debugger
+ * off. */
+static int xdebug_lib_set_mode_from_setting(const char *mode, bool *only_removed)
+{
+	const char *mode_ptr     = mode;
+	const char *comma        = NULL;
+	int         errors       = 0;
+	bool        seen_removed = false;
+	bool        seen_off     = false;
+	int         item;
 
 	xdebug_global_mode = 0;
 
-	comma = strchr(mode_ptr, ',');
-	while (comma) {
-		errors += !xdebug_lib_set_mode_item(mode_ptr, comma - mode_ptr);
+	while (true) {
+		comma = strchr(mode_ptr, ',');
+		item  = xdebug_lib_set_mode_item(mode_ptr, comma ? (size_t) (comma - mode_ptr) : strlen(mode_ptr), &seen_off);
+
+		errors       += (item == XDEBUG_MODE_ITEM_INVALID);
+		seen_removed |= (item == XDEBUG_MODE_ITEM_REMOVED);
+
+		if (!comma) {
+			break;
+		}
+
 		mode_ptr = comma + 1;
 		while (*mode_ptr == ' ') {
 			mode_ptr++;
 		}
-		comma = strchr(mode_ptr, ',');
 	}
-	errors += !xdebug_lib_set_mode_item(mode_ptr, strlen(mode_ptr));
+
+	*only_removed = seen_removed && !seen_off && XDEBUG_MODE_IS_OFF();
 
 	return !errors;
 }
 
+/* Logged at XLOG_ERR, because this runs at MINIT, before the log file and the
+ * xdebug_info() diagnostics exist: only CRIT and ERR reach PHP's error log. */
+#define XDEBUG_ONLY_REMOVED_MODES_PRE  "Mode '%s' set for "
+#define XDEBUG_ONLY_REMOVED_MODES_POST " names only modes that PHP Debugger does not support (develop, coverage, gcstats, profile, trace), "
+
 int xdebug_lib_set_mode(const char *mode)
 {
-	const char *config_name = "XDEBUG_MODE";
-	char       *config = getenv("XDEBUG_MODE");
-	int         result = 0;
+	const char *config_name  = "XDEBUG_MODE";
+	char       *config       = getenv("XDEBUG_MODE");
+	int         result       = 0;
+	bool        only_removed = false;
 
 	/* XDEBUG_MODE / PHP_DEBUGGER_MODE environment variable */
 	if (!config || !strlen(config)) {
@@ -286,10 +339,14 @@ int xdebug_lib_set_mode(const char *mode)
 		config = getenv("PHP_DEBUGGER_MODE");
 	}
 	if (config && strlen(config)) {
-		result = xdebug_lib_set_mode_from_setting(config);
+		result = xdebug_lib_set_mode_from_setting(config, &only_removed);
 
 		if (!result) {
 			xdebug_log_ex(XLOG_CHAN_CONFIG, XLOG_CRIT, "ENVMODE", "Invalid mode '%s' set for '%s' environment variable, fall back to the 'xdebug.mode' / 'php_debugger.mode' configuration setting", config, config_name);
+		} else if (only_removed) {
+			/* Ignored, as an invalid value is, so that it does not override a
+			 * working 'xdebug.mode' and turn the debugger off */
+			xdebug_log_ex(XLOG_CHAN_CONFIG, XLOG_ERR, "ENVMODE-REMOVED", XDEBUG_ONLY_REMOVED_MODES_PRE "the '%s' environment variable" XDEBUG_ONLY_REMOVED_MODES_POST "fall back to the 'xdebug.mode' / 'php_debugger.mode' configuration setting", config, config_name);
 		} else {
 			XG_LIB(mode_from_environment) = 1;
 			XG_LIB(mode_environment_name) = config_name;
@@ -298,10 +355,15 @@ int xdebug_lib_set_mode(const char *mode)
 	}
 
 	/* 'xdebug.mode' configuration setting */
-	result = xdebug_lib_set_mode_from_setting(mode);
+	result = xdebug_lib_set_mode_from_setting(mode, &only_removed);
 
 	if (!result) {
 		xdebug_log_ex(XLOG_CHAN_CONFIG, XLOG_CRIT, "MODE", "Invalid mode '%s' set for the 'xdebug.mode' / 'php_debugger.mode' configuration setting", mode);
+	} else if (only_removed) {
+		/* Keep the default, so that a php.ini carried over from Xdebug with
+		 * only e.g. 'develop' still debugs */
+		xdebug_log_ex(XLOG_CHAN_CONFIG, XLOG_ERR, "MODE-REMOVED", XDEBUG_ONLY_REMOVED_MODES_PRE "the 'xdebug.mode' / 'php_debugger.mode' configuration setting" XDEBUG_ONLY_REMOVED_MODES_POST "fall back to 'debug'", mode);
+		xdebug_global_mode = XDEBUG_MODE_STEP_DEBUG;
 	}
 
 	return result;
