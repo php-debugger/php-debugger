@@ -54,7 +54,7 @@ echo <<<XML
  <lead>
   <name>Roman Pronskiy</name>
   <user>pronskiy</user>
-  <email>pronskiy@users.noreply.github.com</email>
+  <email>info@php-debugger.dev</email>
   <active>yes</active>
  </lead>
  <date>$date</date>
