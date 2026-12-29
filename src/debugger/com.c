@@ -623,9 +623,31 @@ static int ide_key_is_cloud_id(void)
 	return 1;
 }
 
+/* Reports a failed connection attempt the same way wherever it was made: at
+ * request start, from xdebug_connect_to_client() or xdebug_break(), or when a
+ * forked child opens its own session.
+ *
+ * These are logged at XLOG_WARN, so they go to xdebug.log and to the
+ * diagnostics xdebug_info() shows, but never to PHP's error log. Xdebug logs
+ * them at XLOG_ERR, which reaches PHP's error log (stderr, for the CLI) when
+ * xdebug.log is not set. Here xdebug.start_with_request defaults to 'yes', so
+ * that would print a line for every request and every CLI command made while
+ * no IDE is listening. */
+static void xdebug_log_connection_failure(xdebug_str *connection_attempts)
+{
+	if (XG_DBG(context).socket == -1) {
+		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_WARN, "NOCON", "Could not connect to debugging client. Tried: %s.", connection_attempts->d);
+	} else if (XG_DBG(context).socket == -2) {
+		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_WARN, "TIMEOUT", "Time-out connecting to debugging client, waited: " ZEND_LONG_FMT " ms. Tried: %s.", XINI_DBG(connect_timeout_ms), connection_attempts->d);
+	} else if (XG_DBG(context).socket == -3) {
+		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_WARN, "NOPERM", "No permission connecting to debugging client (%s). This could be SELinux related.", connection_attempts->d);
+	}
+}
+
 static void xdebug_init_debugger(void)
 {
 	xdebug_str *connection_attempts = xdebug_str_new();
+	bool        used_early_attempt = false;
 
 	/* Get handler from mode */
 	XG_DBG(context).handler = &xdebug_handler_dbgp;
@@ -639,9 +661,13 @@ static void xdebug_init_debugger(void)
 	 * inherited is the parent's, and has just been closed), or a mid-request
 	 * xdebug_connect_to_client() / xdebug_break() after an earlier session
 	 * ended or the early attempt failed. Otherwise such a call would report
-	 * "Could not connect" without having tried. */
+	 * "Could not connect" without having tried.
+	 *
+	 * A failed early attempt has already been reported, with the addresses
+	 * it really tried, so it is not reported a second time here. */
 	if (XG_BASE(early_connection)) {
 		XG_BASE(early_connection) = 0;
+		used_early_attempt = true;
 		xdebug_str_add_fmt(connection_attempts, "%s:%ld (through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
 	} else {
 		if (strcmp(XINI_DBG(cloud_id), "") != 0) {
@@ -672,12 +698,8 @@ static void xdebug_init_debugger(void)
 			EG(timeout_seconds) = 0;
 			zend_set_timeout(EG(timeout_seconds), 0);
 		}
-	} else if (XG_DBG(context).socket == -1) {
-		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_ERR, "NOCON", "Could not connect to debugging client. Tried: %s.", connection_attempts->d);
-	} else if (XG_DBG(context).socket == -2) {
-		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_ERR, "TIMEOUT", "Time-out connecting to debugging client, waited: " ZEND_LONG_FMT " ms. Tried: %s.", XINI_DBG(connect_timeout_ms), connection_attempts->d);
-	} else if (XG_DBG(context).socket == -3) {
-		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_ERR, "NOPERM", "No permission connecting to debugging client (%s). This could be SELinux related.", connection_attempts->d);
+	} else if (!used_early_attempt) {
+		xdebug_log_connection_failure(connection_attempts);
 	}
 
 	if (XINI_DBG(on_demand_debugging_enabled)) {
@@ -690,7 +712,16 @@ static void xdebug_init_debugger(void)
 /* Early TCP connect at RINIT — establishes socket before EXT_STMT decision.
  * Does NOT do DBGp protocol handshake (needs program_name from first op_array).
  * The handshake happens later in xdebug_debug_init_if_requested_at_startup()
- * which will see the open socket and skip the connect step. */
+ * which will see the open socket and skip the connect step.
+ *
+ * A failed attempt is reported here. Without on-demand debugging (or the
+ * control socket), RINIT turns the observer off when this fails, so
+ * xdebug_init_debugger() never runs for the request, and this is the only
+ * place that can say the IDE was not reached.
+ *
+ * XG_BASE(early_connection) is set only once an attempt has really been made:
+ * cloud connections are not probed here, and xdebug_init_debugger() must
+ * still make their attempt itself. */
 int xdebug_early_connect_to_client(void)
 {
 	xdebug_str *connection_attempts = xdebug_str_new();
@@ -709,6 +740,11 @@ int xdebug_early_connect_to_client(void)
 
 	xdebug_init_normal_debugger(connection_attempts);
 	XG_DBG(context).host_type = XDEBUG_NORMAL;
+	XG_BASE(early_connection) = 1;
+
+	if (XG_DBG(context).socket < 0) {
+		xdebug_log_connection_failure(connection_attempts);
+	}
 
 	xdebug_str_free(connection_attempts);
 

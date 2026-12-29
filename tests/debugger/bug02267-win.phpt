@@ -40,5 +40,5 @@ Diff:   0.00%d
 [%d] [Step Debug] WARN: Creating socket for 'localhost:9119', WSAPoll success, but error: 0 (19).
 [%d] [Step Debug] INFO: Connecting to localhost: yes
 [%d] [Step Debug] WARN: Creating socket for 'localhost:9119', WSAPoll success, but error: 0 (19).
-[%d] [Step Debug] ERR: Could not connect to debugging client. Tried: localhost:9119 (through xdebug.client_host/xdebug.client_port).
+[%d] [Step Debug] WARN: Could not connect to debugging client. Tried: localhost:9119 (through xdebug.client_host/xdebug.client_port).
 [%d] [Step Debug] DEBUG: Adding header 'Content-type: text/html; charset=UTF-8'.

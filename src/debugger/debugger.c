@@ -942,6 +942,13 @@ void xdebug_debugger_post_deactivate(void)
 	if (XG_DBG(remote_connection_enabled)) {
 		XG_DBG(context).handler->remote_deinit(&(XG_DBG(context)));
 		xdebug_close_socket(XG_DBG(context).socket);
+	} else if (XG_BASE(early_connection) && XG_DBG(context).socket >= 0) {
+		/* Connected, but the request ended before the session's handshake
+		 * ran: xdebug_connect_to_client() was the last statement. Close the
+		 * connection here, or a long-lived worker would keep it open. */
+		xdebug_close_socket(XG_DBG(context).socket);
+		XG_DBG(context).socket = -1;
+		XG_BASE(early_connection) = 0;
 	}
 	if (XG_DBG(context).program_name) {
 		zend_string_release(XG_DBG(context).program_name);
@@ -1270,6 +1277,28 @@ PHP_FUNCTION(xdebug_connect_to_client)
 				"%s() ignored: on-demand debugging is disabled. "
 				"Set xdebug.on_demand_debugging_enabled=1 to enable mid-request debugging",
 				get_active_function_name());
+		RETURN_FALSE;
+	}
+
+	/* A session is already open, or a connection made by an earlier call is
+	 * waiting for its handshake at the next statement. */
+	if (xdebug_is_debug_connection_active() || (XG_BASE(early_connection) && XG_DBG(context).socket >= 0)) {
+		RETURN_TRUE;
+	}
+
+	/* Checked here, and not only when the handshake runs, so that no
+	 * connection is opened that would then never be used. */
+	if (xdebug_should_ignore()) {
+		RETURN_FALSE;
+	}
+
+	/* Open the connection now, so the return value says whether the IDE was
+	 * reached; Xdebug returns true either way. A failure is logged, once per
+	 * call. The DBGp handshake still happens at the next statement, through
+	 * do_connect_to_client and the early-connection path, so the IDE sees
+	 * the session start where it always has: on the statement after this
+	 * call, with no frame for this function on the stack. */
+	if (!xdebug_early_connect_to_client()) {
 		RETURN_FALSE;
 	}
 

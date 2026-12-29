@@ -107,6 +107,8 @@ INI source-of-truth is the `xdebug.*` entry; the alias only exists to let users 
 
 INI *defaults* match Xdebug's, with one deliberate exception: `xdebug.control_socket` defaults to `no` here, where Xdebug ships `default`. The control socket is only answered from instrumented code (the statement handler, and the observer's `xdebug_execute_user_code_begin()`), so leaving it on would keep `ZEND_COMPILE_EXTENDED_STMT` and the observer enabled for every request even with no client attached — roughly a 4x slowdown on statement-heavy code, and exactly the cost the early-connection path exists to avoid. Setting it to `default` or `time` re-enables it and accepts that cost.
 
+Failed connection attempts (`NOCON`, `TIMEOUT`, `NOPERM`) are logged at `XLOG_WARN` through `xdebug_log_connection_failure()` in `src/debugger/com.c`, so they reach `xdebug.log` and `xdebug_info()` but never PHP's error log; Xdebug uses `XLOG_ERR`. `xdebug.start_with_request` defaults to `yes` here, so the Xdebug level would print a line for every request and CLI command run while no IDE is listening. Every attempt goes through that one function: request start (`xdebug_early_connect_to_client()`), `xdebug_connect_to_client()`, `xdebug_break()`, forked children. `xdebug_connect_to_client()` opens the TCP connection inside the call and returns whether it succeeded, where Xdebug always returns `true`; the DBGp handshake still runs at the next statement.
+
 ## Stub regeneration
 
 `php_xdebug.stub.php` is the source of truth for function signatures; `php_xdebug_arginfo.h` is generated from it by PHP's `gen_stub.php` (run via `phpize`). Don't edit `php_xdebug_arginfo.h` by hand — change the stub and regenerate.
