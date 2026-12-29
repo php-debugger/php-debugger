@@ -80,6 +80,19 @@ jobs:
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
+      # On Linux, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB isolates Claude's commands
+      # with bubblewrap. The action installs it only when
+      # allowed_non_write_users is set, so install it here the same way.
+      - name: Install subprocess isolation
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          # Ubuntu 24.04 and later block the user namespaces bubblewrap needs.
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Run Claude Code Review
         id: claude-review
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
@@ -92,6 +105,10 @@ jobs:
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
           prompt: ${{ steps.request.outputs.prompt }}
+          # TEMPORARY, until reviews post: print Claude's whole session in the
+          # job log, which is public. GitHub masks the tokens. Turn it off
+          # again once the review works.
+          show_full_output: "true"
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
           claude_args: |
