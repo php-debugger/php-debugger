@@ -288,6 +288,13 @@ class DebugClient
 			$i++;
 		}
 
+		/* Check that the engine closes the connection by itself, without
+		 * sending anything after the last response. */
+		if ( array_key_exists( 'expect_close', $options ) && $options['expect_close'] )
+		{
+			$this->expectClose( $conn );
+		}
+
 		/* A script that forks gets a second session, opened by the child on
 		 * the same listening socket. Drive it once the first one is done. */
 		if ( array_key_exists( 'child_commands', $options ) )
@@ -296,6 +303,28 @@ class DebugClient
 		}
 
 		$this->stop( $conn, $options );
+	}
+
+	private function expectClose( $conn )
+	{
+		stream_set_timeout( $conn, getenv('DBGP_TIMEOUT') ?: 3 );
+
+		$extra = '';
+		while ( !feof( $conn ) )
+		{
+			$data = fread( $conn, 8192 );
+			if ( $data === false || stream_get_meta_data( $conn )['timed_out'] )
+			{
+				break;
+			}
+			$extra .= $data;
+		}
+
+		if ( $extra !== '' )
+		{
+			echo "The engine sent more data: ", str_replace( "\0", "\\0", $extra ), "\n";
+		}
+		echo feof( $conn ) ? "The engine closed the connection\n" : "The engine did not close the connection\n";
 	}
 
 	private function runChildSession( array $commands, array $options )
