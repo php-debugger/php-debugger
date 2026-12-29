@@ -31,6 +31,11 @@ jobs:
       # every command Claude runs, and isolate those commands, so a command
       # can't read the secrets and post them.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+      # Run subagents in the foreground. The code-review plugin starts its
+      # reviewers in the background and then ends its turn to wait for them,
+      # and the action takes that turn's end as the end of the session, so
+      # the reviewers were stopped before they finished and nothing was posted.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
 
     steps:
       # The default branch only, never the pull request's code: Claude reads
@@ -58,7 +63,9 @@ jobs:
           extra=${BODY:${#PREFIX}}
           extra=${extra//$'\r'/}
           extra=${extra#"${extra%%[![:space:]]*}"}
-          prompt="/code-review:code-review $REPO/pull/$PR --comment"
+          prompt="/code-review:code-review $REPO/pull/$PR --comment
+
+          About this environment: the working directory holds the default branch, so read CLAUDE.md files there with the Read tool. \`gh api\` isn't available. Give \`gh pr\` commands the pull request number and \`--repo $REPO\`."
           if [ -n "$extra" ]; then
             prompt="$prompt
 
