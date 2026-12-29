@@ -1182,6 +1182,10 @@ PHP_FUNCTION(xdebug_pcntl_fork)
 {
 	orig_pcntl_fork_func(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 
-	xdebug_debugger_restart_if_pid_changed();
+	/* pcntl_fork() returns 0 in the child, the child's PID in the parent and
+	 * -1 on failure: only the child needs a session of its own */
+	if (Z_TYPE_P(return_value) == IS_LONG && Z_LVAL_P(return_value) == 0) {
+		xdebug_debugger_restart_in_forked_child();
+	}
 }
 /* }}} */
