@@ -287,7 +287,40 @@ class DebugClient
 
 			$i++;
 		}
+
+		/* A script that forks gets a second session, opened by the child on
+		 * the same listening socket. Drive it once the first one is done. */
+		if ( array_key_exists( 'child_commands', $options ) )
+		{
+			$this->runChildSession( $options['child_commands'], $options );
+		}
+
 		$this->stop( $conn, $options );
+	}
+
+	private function runChildSession( array $commands, array $options )
+	{
+		echo "== child session ==\n";
+
+		$conn = $this->acceptConnection( getenv('DBGP_TIMEOUT') ?: 5 );
+		if ( $conn === false )
+		{
+			echo "The child did not connect\n";
+			echo @file_get_contents( getTmpFile( 'error-output.txt' ) ), "\n";
+			echo @file_get_contents( getTmpFile( 'php-stderr.txt' ) ), "\n";
+			return;
+		}
+
+		$this->doRead( $conn, NULL, $options );
+		$i = 1;
+		foreach ( $commands as $command )
+		{
+			$this->sendCommand( $conn, $command, $i );
+			$this->doRead( $conn, (string)$i, $options );
+
+			$i++;
+		}
+		fclose( $conn );
 	}
 }
 

@@ -630,9 +630,18 @@ static void xdebug_init_debugger(void)
 	/* Get handler from mode */
 	XG_DBG(context).handler = &xdebug_handler_dbgp;
 
-	/* If socket was already established by early connect at RINIT,
-	 * skip straight to protocol initialization */
+	/* If a connection was already attempted by early connect at RINIT, use
+	 * its result and skip straight to protocol initialization.
+	 *
+	 * That result only stands for the first initialisation of the request,
+	 * so the flag is cleared here. Any later initialisation must make its
+	 * own attempt: a forked child restarting the debugger (the socket it
+	 * inherited is the parent's, and has just been closed), or a mid-request
+	 * xdebug_connect_to_client() / xdebug_break() after an earlier session
+	 * ended or the early attempt failed. Otherwise such a call would report
+	 * "Could not connect" without having tried. */
 	if (XG_BASE(early_connection)) {
+		XG_BASE(early_connection) = 0;
 		xdebug_str_add_fmt(connection_attempts, "%s:%ld (through xdebug.client_host/xdebug.client_port)", XINI_DBG(client_host), XINI_DBG(client_port));
 	} else {
 		if (strcmp(XINI_DBG(cloud_id), "") != 0) {
@@ -726,6 +735,12 @@ void xdebug_mark_debug_connection_active(void)
 	XG_DBG(remote_connection_pid) = xdebug_get_pid();
 	/* Activate observer when debugger connects (including mid-request via xdebug_connect_to_client) */
 	XG_BASE(observer_active) = 1;
+	/* A new session must be able to break on the next statement. The flag
+	 * may have been cleared by an earlier session in this process: a forked
+	 * child inherits it from the parent, which turns it off after a 'run'
+	 * with no breakpoints set. The command loop turns it off again if the
+	 * IDE asks for nothing that needs it. */
+	XG_BASE(statement_handler_enabled) = true;
 	/* A session is now active: let the engine call the statement handler.
 	 * PHP resets EG(no_extensions) at the start of each ordinary request, so
 	 * this reset matters in long-lived workers such as FrankenPHP worker

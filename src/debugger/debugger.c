@@ -1208,6 +1208,16 @@ void xdebug_debugger_restart_if_pid_changed(void)
 	/* Start debugger if previously a connection was established and this
 	 * process no longer has the same PID */
 	if (XG_DBG(remote_connection_pid) != pid) {
+		/* The parent may have switched the observer off (after a 'run' with
+		 * nothing to break on), leaving the stack behind where execution
+		 * is. Rebuild it from the engine, as xdebug_break() does, without
+		 * the frame for pcntl_fork() itself, so the child's session sees
+		 * the right frames and variables. */
+		if (!XG_BASE(observer_active)) {
+			xdebug_rebuild_stack();
+			xdebug_vector_pop(XG_BASE(stack));
+		}
+
 		xdebug_restart_debugger();
 	}
 }
