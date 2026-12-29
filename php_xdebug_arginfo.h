@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: f1a355d64e848923f32b7fd8058c333bc3214361 */
+ * Stub hash: 3da94575c8e296ef44ef82e32ac8ff4041abf94a */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_xdebug_break, 0, 0, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
@@ -9,6 +9,11 @@ ZEND_END_ARG_INFO()
 #define arginfo_xdebug_connect_to_client arginfo_xdebug_break
 
 #define arginfo_php_debugger_connect_to_client arginfo_xdebug_break
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_xdebug_get_headers, 0, 0, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+#define arginfo_php_debugger_get_headers arginfo_xdebug_get_headers
 
 ZEND_BEGIN_ARG_INFO_EX(arginfo_xdebug_info, 0, 0, 0)
 	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, category, IS_STRING, 1, "null")
@@ -31,8 +36,7 @@ ZEND_END_ARG_INFO()
 
 #define arginfo_xdebug_code_coverage_started arginfo_xdebug_break
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_xdebug_get_code_coverage, 0, 0, IS_ARRAY, 0)
-ZEND_END_ARG_INFO()
+#define arginfo_xdebug_get_code_coverage arginfo_xdebug_get_headers
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_xdebug_start_code_coverage, 0, 0, IS_VOID, 0)
 	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, options, IS_LONG, 0, "0")
@@ -61,7 +65,7 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_xdebug_stop_function_monitor, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
-#define arginfo_xdebug_get_monitored_functions arginfo_xdebug_get_code_coverage
+#define arginfo_xdebug_get_monitored_functions arginfo_xdebug_get_headers
 
 #define arginfo_xdebug_get_gc_run_count arginfo_xdebug_get_function_count
 
@@ -132,6 +136,7 @@ ZEND_END_ARG_INFO()
 
 ZEND_FUNCTION(xdebug_break);
 ZEND_FUNCTION(xdebug_connect_to_client);
+ZEND_FUNCTION(xdebug_get_headers);
 ZEND_FUNCTION(xdebug_info);
 ZEND_FUNCTION(xdebug_is_debugger_active);
 ZEND_FUNCTION(xdebug_notify);
@@ -177,6 +182,8 @@ static const zend_function_entry ext_functions[] = {
 	ZEND_FALIAS(php_debugger_break, xdebug_break, arginfo_php_debugger_break)
 	ZEND_FE(xdebug_connect_to_client, arginfo_xdebug_connect_to_client)
 	ZEND_FALIAS(php_debugger_connect_to_client, xdebug_connect_to_client, arginfo_php_debugger_connect_to_client)
+	ZEND_FE(xdebug_get_headers, arginfo_xdebug_get_headers)
+	ZEND_FALIAS(php_debugger_get_headers, xdebug_get_headers, arginfo_php_debugger_get_headers)
 	ZEND_FE(xdebug_info, arginfo_xdebug_info)
 	ZEND_FALIAS(php_debugger_info, xdebug_info, arginfo_php_debugger_info)
 	ZEND_FE(xdebug_is_debugger_active, arginfo_xdebug_is_debugger_active)

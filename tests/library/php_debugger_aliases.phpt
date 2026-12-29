@@ -9,6 +9,7 @@ xdebug.mode=debug
 $aliases = [
 	'xdebug_break'              => 'php_debugger_break',
 	'xdebug_connect_to_client'  => 'php_debugger_connect_to_client',
+	'xdebug_get_headers'        => 'php_debugger_get_headers',
 	'xdebug_info'               => 'php_debugger_info',
 	'xdebug_is_debugger_active' => 'php_debugger_is_debugger_active',
 	'xdebug_notify'             => 'php_debugger_notify',
@@ -35,6 +36,7 @@ var_dump(xdebug_notify('x') === php_debugger_notify('x'));
 --EXPECT--
 php_debugger_break: exists=yes params=same required=same
 php_debugger_connect_to_client: exists=yes params=same required=same
+php_debugger_get_headers: exists=yes params=same required=same
 php_debugger_info: exists=yes params=same required=same
 php_debugger_is_debugger_active: exists=yes params=same required=same
 php_debugger_notify: exists=yes params=same required=same

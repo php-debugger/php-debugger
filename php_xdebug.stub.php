@@ -22,6 +22,15 @@ function php_debugger_connect_to_client(): bool {}
 
 /* -----------------------------------------------------------------------*/
 
+/* Returns the headers sent by the script */
+function xdebug_get_headers(): array {}
+
+/* Alias of xdebug_get_headers() under the php_debugger_ prefix */
+/** @alias xdebug_get_headers */
+function php_debugger_get_headers(): array {}
+
+/* -----------------------------------------------------------------------*/
+
 /* Show and retrieve diagnostic information */
 /** @return mixed */
 function xdebug_info(?string $category = null) {}

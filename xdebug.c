@@ -487,8 +487,7 @@ PHP_MINIT_FUNCTION(xdebug)
 	ZEND_INIT_MODULE_GLOBALS(xdebug, php_xdebug_init_globals, php_xdebug_shutdown_globals);
 	REGISTER_INI_ENTRIES();
 
-	/* register filter constants for backwards compatibility */
-	xdebug_filter_register_constants(INIT_FUNC_ARGS_PASSTHRU);
+	xdebug_compat_register_constants(INIT_FUNC_ARGS_PASSTHRU);
 
 	/* Register php_debugger.* INI aliases pointing to the same storage as xdebug.* */
 	zend_register_ini_entries(php_debugger_ini_entries, module_number);

@@ -50,9 +50,11 @@ PHP_FUNCTION(xdebug_stop_error_collection);
 PHP_FUNCTION(xdebug_time_index);
 PHP_FUNCTION(xdebug_var_dump);
 
-/* Filters */
-void xdebug_filter_register_constants(INIT_FUNC_ARGS);
+void xdebug_compat_register_constants(INIT_FUNC_ARGS);
 
+#define XDEBUG_STACK_NO_DESC         0x01
+
+/* Filters */
 #define XDEBUG_FILTER_NONE           0x000
 #define XDEBUG_FILTER_CODE_COVERAGE  0x100
 #define XDEBUG_FILTER_STACK          0x200
