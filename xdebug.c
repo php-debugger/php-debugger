@@ -631,6 +631,9 @@ PHP_RINIT_FUNCTION(xdebug)
 	);
 
 	connected = false;
+	/* Only an attempt made for this request counts: a flag left over from an
+	 * earlier request in the same worker must not stand in for one. */
+	XG_BASE(early_connection) = 0;
 	if (debug_requested) {
 		if (found_trigger_value) {
 			xdebug_update_ide_key(found_trigger_value);

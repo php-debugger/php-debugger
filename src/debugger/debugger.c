@@ -1195,21 +1195,30 @@ void xdebug_debugger_register_eval(function_stack_entry *fse)
 	}
 }
 
-void xdebug_debugger_restart_if_pid_changed(void)
+void xdebug_debugger_restart_in_forked_child(void)
 {
-	zend_ulong pid;
-
+	/* Start a new session if the parent had one: the child cannot share the
+	 * parent's connection.
+	 *
+	 * This is only called in the child, as told by pcntl_fork()'s return
+	 * value. Comparing xdebug_get_pid() with the value stored at connect time
+	 * cannot tell: on ZTS builds it returns the thread ID, which a forked
+	 * child keeps, so the child would carry on without a session. */
 	if (!xdebug_is_debug_connection_active()) {
 		return;
 	}
 
-	pid = xdebug_get_pid();
-
-	/* Start debugger if previously a connection was established and this
-	 * process no longer has the same PID */
-	if (XG_DBG(remote_connection_pid) != pid) {
-		xdebug_restart_debugger();
+	/* The parent may have switched the observer off (after a 'run' with
+	 * nothing to break on), leaving the stack behind where execution is.
+	 * Rebuild it from the engine, as xdebug_break() does, without the frame
+	 * for pcntl_fork() itself, so the child's session sees the right frames
+	 * and variables. */
+	if (!XG_BASE(observer_active)) {
+		xdebug_rebuild_stack();
+		xdebug_vector_pop(XG_BASE(stack));
 	}
+
+	xdebug_restart_debugger();
 }
 
 PHP_FUNCTION(xdebug_break)
