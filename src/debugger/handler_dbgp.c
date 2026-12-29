@@ -2554,6 +2554,15 @@ static int xdebug_dbgp_cmdloop(xdebug_con *context, int bail)
 	}
 
 	if (bail && XG_DBG(status) == DBGP_STATUS_STOPPED) {
+		/* DBGp §7.5: 'stop' ends the script at once, followed by a
+		 * disconnect. Its response went out above, so close the session now
+		 * rather than at request shutdown: shutdown functions and destructors
+		 * still run after the bailout, and must neither break nor talk to a
+		 * client that asked to stop. Marking the request detached stops them
+		 * from opening a new session at startup. */
+		xdebug_dbgp_deinit(context);
+		XG_DBG(detached) = 1;
+
 		_zend_bailout((char*)__FILE__, __LINE__);
 	}
 	return ret;
@@ -2692,8 +2701,12 @@ int xdebug_dbgp_deinit(xdebug_con *context)
 	xdebug_xml_node           *response;
 	xdebug_var_export_options *options;
 	int                        detaching = (XG_DBG(status) == DBGP_STATUS_DETACHED);
+	/* 'stop' was already answered: a further 'stopping' response would reuse
+	 * its transaction ID, and waiting for more commands keeps the connection
+	 * open when the client expects the engine to close it. */
+	int                        stopped = (XG_DBG(status) == DBGP_STATUS_STOPPED);
 
-	if (xdebug_is_debug_connection_active()) {
+	if (xdebug_is_debug_connection_active() && !stopped) {
 		XG_DBG(status) = DBGP_STATUS_STOPPING;
 		XG_DBG(reason) = DBGP_REASON_OK;
 		response = xdebug_xml_node_init("response");
