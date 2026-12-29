@@ -19,6 +19,9 @@
 
 #define XDEBUG_NAME       "PHP Debugger"
 #define XDEBUG_VERSION    "0.7.0"
+/* Version of the "xdebug" module alias (see report_xdebug_module): the latest
+ * stable Xdebug release whose debugger changes are merged here */
+#define XDEBUG_COMPAT_VERSION "3.5.3"
 #define XDEBUG_AUTHOR     "Derick Rethans"
 #define XDEBUG_COPYRIGHT  "Copyright (c) 2002-2026 by Derick Rethans"
 #define XDEBUG_COPYRIGHT_SHORT "Copyright (c) 2002-2026"

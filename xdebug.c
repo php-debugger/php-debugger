@@ -496,12 +496,13 @@ PHP_MINIT_FUNCTION(xdebug)
 	 * extension_loaded('xdebug') reports true. This is off by default: tools such
 	 * as Composer and PHPUnit detect the module and then try to restart PHP
 	 * without it, which fails because there is no "xdebug" zend_extension to
-	 * remove. Uses a separate dummy module entry to avoid double-free in
-	 * module_registry cleanup. */
+	 * remove. The alias has the version of a compatible Xdebug release, because
+	 * version checks would take our own version for Xdebug 2. Uses a separate
+	 * dummy module entry to avoid double-free in module_registry cleanup. */
 	if (XG(settings.library.report_xdebug_module)) {
 		static zend_module_entry xdebug_compat_module_entry = {0};
 		xdebug_compat_module_entry.name = "xdebug";
-		xdebug_compat_module_entry.version = XDEBUG_VERSION;
+		xdebug_compat_module_entry.version = XDEBUG_COMPAT_VERSION;
 		xdebug_compat_module_entry.type = MODULE_PERSISTENT;
 		xdebug_compat_module_entry.module_number = module_number;
 		xdebug_compat_module_entry.zend_api = ZEND_MODULE_API_NO;

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 PHP Debugger — a Zend extension forked from Xdebug, stripped to step-debugging only (DBGp). Profiling, coverage, tracing, and gcstats were removed. Goal: near-zero overhead when no debug client is attached, while remaining drop-in compatible with Xdebug INI/functions/triggers. Where the two goals conflict, overhead wins and the divergence is documented — see the note on `xdebug.control_socket` under [INI / function naming](#ini--function-naming), which is currently the only INI *default* that differs from Xdebug's.
 
-Supports PHP 8.2–8.6. The shared library is `modules/php_debugger.so` (`php_debugger.dll` on Windows). The Zend module registers as `php_debugger`; `extension_loaded("xdebug")` returns false unless `php_debugger.report_xdebug_module=1` is set, which registers an additional `xdebug` module alias. The `xdebug_` C symbol prefix is unchanged throughout the source.
+Supports PHP 8.2–8.6. The shared library is `modules/php_debugger.so` (`php_debugger.dll` on Windows). The Zend module registers as `php_debugger`; `extension_loaded("xdebug")` returns false unless `php_debugger.report_xdebug_module=1` is set, which registers an additional `xdebug` module alias. The alias reports the Xdebug release in `XDEBUG_COMPAT_VERSION` (`php_xdebug.h`, update it when syncing with Xdebug); `phpversion("php_debugger")` is always the real version. The `xdebug_` C symbol prefix is unchanged throughout the source.
 
 ## Build
 
