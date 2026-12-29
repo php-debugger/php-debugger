@@ -1226,16 +1226,15 @@ PHP_FUNCTION(xdebug_break)
 	RETURN_FALSE_IF_MODE_IS_NOT(XDEBUG_MODE_STEP_DEBUG);
 
 	if (!xdebug_is_debug_connection_active() && !XINI_DBG(on_demand_debugging_enabled)) {
-		/* Report whichever alias was actually called (xdebug_break() or
-		 * php_debugger_break()), so the diagnostic matches the user's code */
-		const char *fname = get_active_function_name();
-
+		/* Only log the refusal: a PHP Notice would land in the script's
+		 * output (HTML, JSON, a download) when display_errors is on, where
+		 * Xdebug stays silent. Name whichever alias was actually called
+		 * (xdebug_break() or php_debugger_break()), so the message matches
+		 * the user's code. */
 		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_INFO, "JIT-OFF",
-				"%s() ignored: no active debug connection and "
-				"xdebug.on_demand_debugging_enabled is not enabled", fname);
-		php_error(E_NOTICE,
 				"%s() ignored: no active debug session and on-demand debugging is disabled. "
-				"Set xdebug.on_demand_debugging_enabled=1 to enable mid-request debugging", fname);
+				"Set xdebug.on_demand_debugging_enabled=1 to enable mid-request debugging",
+				get_active_function_name());
 		RETURN_FALSE;
 	}
 
@@ -1264,15 +1263,13 @@ PHP_FUNCTION(xdebug_connect_to_client)
 	RETURN_FALSE_IF_MODE_IS_NOT(XDEBUG_MODE_STEP_DEBUG);
 
 	if (!XINI_DBG(on_demand_debugging_enabled)) {
-		/* Report whichever alias was actually called (xdebug_connect_to_client()
-		 * or php_debugger_connect_to_client()) */
-		const char *fname = get_active_function_name();
-
+		/* Only log the refusal, as xdebug_break() does. Name whichever alias
+		 * was actually called (xdebug_connect_to_client() or
+		 * php_debugger_connect_to_client()). */
 		xdebug_log_ex(XLOG_CHAN_DEBUG, XLOG_INFO, "ON-DEMAND-OFF",
-				"%s() ignored: xdebug.on_demand_debugging_enabled is not enabled", fname);
-		php_error(E_NOTICE,
-				"%s() ignored: On-demand debugging is disabled. "
-				"Set xdebug.on_demand_debugging_enabled=1 to enable mid-request debugging", fname);
+				"%s() ignored: on-demand debugging is disabled. "
+				"Set xdebug.on_demand_debugging_enabled=1 to enable mid-request debugging",
+				get_active_function_name());
 		RETURN_FALSE;
 	}
 
