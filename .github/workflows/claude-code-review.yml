@@ -1,66 +1,98 @@
 name: Claude Code Review
 
+# Reviews a pull request, including one from a fork, when someone with write
+# access comments `@claude review` on it. The reviewer can only read and
+# comment: it never runs the pull request's code, edits files or pushes, so a
+# hostile pull request can at worst get it to write a misleading review. Treat
+# its review as a second opinion, never as a required check.
+
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review, synchronize, labeled]
+  issue_comment:
+    types: [created]
 
 jobs:
-  gate:
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    outputs:
-      run_review: ${{ steps.decide.outputs.run_review }}
-    steps:
-      - name: Auto-label trusted authors
-        if: >
-          github.event.pull_request.author_association == 'OWNER' ||
-          github.event.pull_request.author_association == 'MEMBER'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: gh pr edit "$PR" --repo "$REPO" --add-label claude-review
-
-      - name: Decide whether to review
-        id: decide
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          if gh pr view "$PR" --repo "$REPO" --json labels -q '.labels[].name' | grep -qx 'claude-review'; then
-            echo "run_review=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_review=false" >> "$GITHUB_OUTPUT"
-          fi
-
   claude-review:
-    needs: gate
-    if: needs.gate.outputs.run_review == 'true'
+    # The association check only saves a runner: the action itself refuses
+    # actors without write access.
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '@claude review') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
+    # The workflow's own token, passed to the action below in place of the
+    # Claude app's token, which can push. This one can only read the code and
+    # post comments, and it expires when the job ends.
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       issues: read
-      id-token: write
+    env:
+      # Strip Anthropic and GitHub Actions secrets from the environment of
+      # every command Claude runs, and isolate those commands, so a command
+      # can't read the secrets and post them.
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
 
     steps:
+      # The default branch only, never the pull request's code: Claude reads
+      # the changes with `gh pr diff`. Nothing the pull request supplies lands
+      # in the workspace, and CLAUDE.md comes from the default branch.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1
+          persist-credentials: false
+
+      # Whatever follows `@claude review` in the comment goes to Claude as
+      # extra instructions, such as "check that the syntax is now correct".
+      # It only reaches the prompt, so it can't widen what Claude may do.
+      - name: Build the prompt
+        id: request
+        shell: bash
+        env:
+          BODY: ${{ github.event.comment.body }}
+          # What the job's `if` matched at the start of the comment
+          PREFIX: '@claude review'
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          extra=${BODY:${#PREFIX}}
+          extra=${extra//$'\r'/}
+          extra=${extra#"${extra%%[![:space:]]*}"}
+          prompt="/code-review:code-review $REPO/pull/$PR --comment"
+          if [ -n "$extra" ]; then
+            prompt="$prompt
+
+          The maintainer who asked for this review added these instructions. Take them into account in the review:
+
+          $extra"
+          fi
+          delimiter="EOF_$(openssl rand -hex 16)"
+          {
+            echo "prompt<<$delimiter"
+            printf '%s\n' "$prompt"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Run Claude Code Review
         id: claude-review
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Safe here only because of the token above and the permission mode
+          # and tool lists below. Don't widen either without turning this off.
+          allow_fork_prs: "true"
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
-          prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          prompt: ${{ steps.request.outputs.prompt }}
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
           claude_args: |
             --model "claude-opus-4-7"
+            # Deny every tool call that no rule below allows. The default, auto
+            # mode, lets a safety review allow other calls.
+            --permission-mode default
+            # The commands the code-review plugin uses, and its inline comments.
+            --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr list:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh search:*),mcp__github_inline_comment__create_inline_comment"
+            # Never edit, fetch from the web, or post a file as a comment.
+            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Bash(gh pr comment *-F*),Bash(gh pr comment *--body-file*)"
