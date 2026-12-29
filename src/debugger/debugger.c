@@ -1299,6 +1299,9 @@ PHP_FUNCTION(xdebug_connect_to_client)
 	 * the session start where it always has: on the statement after this
 	 * call, with no frame for this function on the stack. */
 	if (!xdebug_early_connect_to_client()) {
+		/* This attempt has been reported. Clear its result, so that a later
+		 * xdebug_break() or start-upon-error makes its own attempt. */
+		XG_BASE(early_connection) = 0;
 		RETURN_FALSE;
 	}
 
