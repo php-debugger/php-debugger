@@ -10,10 +10,10 @@
   <email>info@php-debugger.dev</email>
   <active>yes</active>
  </lead>
- <date>2026-12-23</date>
+ <date>2026-12-29</date>
  <version>
-  <release>0.7.0</release>
-  <api>0.7.0</api>
+  <release>0.8.0</release>
+  <api>0.8.0</api>
  </version>
  <stability>
   <release>beta</release>

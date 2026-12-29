@@ -18,7 +18,7 @@
 #define PHP_XDEBUG_H
 
 #define XDEBUG_NAME       "PHP Debugger"
-#define XDEBUG_VERSION    "0.7.0"
+#define XDEBUG_VERSION    "0.8.0"
 /* Version of the "xdebug" module alias (see report_xdebug_module): the latest
  * stable Xdebug release whose debugger changes are merged here */
 #define XDEBUG_COMPAT_VERSION "3.5.3"
