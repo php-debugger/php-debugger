@@ -185,6 +185,12 @@ in `xdebug.mode` and `XDEBUG_MODE` and ignored, so `debug,develop` enables step 
 A value that names only removed modes is ignored with a warning: `xdebug.mode` falls back
 to `debug`, and `XDEBUG_MODE` falls back to `xdebug.mode`.
 
+A failed attempt to reach the IDE ("Could not connect to debugging client") goes to
+`xdebug.log` and to the diagnostics in `xdebug_info()`, never to PHP's error log, so
+scripts run while no IDE is listening do not print it on every request.
+`xdebug_connect_to_client()` returns `false` when the IDE cannot be reached. Xdebug
+writes the message to PHP's error log and returns `true` either way.
+
 ## Documentation
 
 Everything else — configuration, troubleshooting and the full reference — is at

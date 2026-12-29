@@ -647,7 +647,6 @@ PHP_RINIT_FUNCTION(xdebug)
 		if (xdebug_early_connect_to_client()) {
 			connected = true;
 		}
-		XG_BASE(early_connection) = 1;
 	}
 	if (!connected) {
 		bool control_socket_active = false;
@@ -664,6 +663,12 @@ PHP_RINIT_FUNCTION(xdebug)
 #endif
 
 		if (!XINI_DBG(on_demand_debugging_enabled) && !control_socket_active) {
+			/* No session starts at the first statement, so nothing in this
+			 * request will use the failed early result, which has been
+			 * logged already. Clear it, so that a FrankenPHP worker, which
+			 * does not run RINIT again for each request, makes a fresh
+			 * attempt for its requests instead of reusing this one. */
+			XG_BASE(early_connection) = 0;
 			XG_BASE(observer_active) = false;
 			if (!opcache_bypass) {
 				/* The compiled code stays in the shared cache, but this
