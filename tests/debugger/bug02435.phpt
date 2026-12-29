@@ -1,5 +1,5 @@
 --TEST--
-Test for bug #2435: Xdebug does not handle 'muiltiple_sessions' dbgp feature correctly
+Test for bug #2435: Xdebug does not handle 'multiple_sessions' dbgp feature correctly
 --SKIPIF--
 <?php
 require __DIR__ . '/../utils.inc';
@@ -14,6 +14,9 @@ $commands = array(
 	'feature_get -n multiple_sessions',
 	'feature_set -n multiple_sessions -v 1',
 	'feature_get -n multiple_sessions',
+	'feature_set -n multiple_sessions -v 0',
+	'feature_set -n multiple_sessions',
+	'feature_set -n not_a_feature -v 1',
 	'detach',
 );
 
@@ -29,12 +32,24 @@ dbgpRunFile( $filename, $commands );
 
 -> feature_set -i 2 -n multiple_sessions -v 1
 <?xml version="1.0" encoding="iso-8859-1"?>
-<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_set" transaction_id="2" status="starting" reason="ok"><error code="3"><message><![CDATA[invalid or missing options]]></message></error></response>
+<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_set" transaction_id="2" feature="multiple_sessions" success="1"></response>
 
 -> feature_get -i 3 -n multiple_sessions
 <?xml version="1.0" encoding="iso-8859-1"?>
 <response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_get" transaction_id="3" feature_name="multiple_sessions" supported="1"><![CDATA[0]]></response>
 
--> detach -i 4
+-> feature_set -i 4 -n multiple_sessions -v 0
 <?xml version="1.0" encoding="iso-8859-1"?>
-<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="detach" transaction_id="4" status="stopping" reason="ok"></response>
+<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_set" transaction_id="4" feature="multiple_sessions" success="1"></response>
+
+-> feature_set -i 5 -n multiple_sessions
+<?xml version="1.0" encoding="iso-8859-1"?>
+<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_set" transaction_id="5" status="starting" reason="ok"><error code="3"><message><![CDATA[invalid or missing options]]></message></error></response>
+
+-> feature_set -i 6 -n not_a_feature -v 1
+<?xml version="1.0" encoding="iso-8859-1"?>
+<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="feature_set" transaction_id="6" status="starting" reason="ok"><error code="3"><message><![CDATA[invalid or missing options]]></message></error></response>
+
+-> detach -i 7
+<?xml version="1.0" encoding="iso-8859-1"?>
+<response xmlns="urn:debugger_protocol_v1" xmlns:xdebug="https://xdebug.org/dbgp/xdebug" command="detach" transaction_id="7" status="stopping" reason="ok"></response>
