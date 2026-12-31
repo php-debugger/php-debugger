@@ -698,6 +698,11 @@ static void xdebug_execute_begin(zend_execute_data *execute_data)
 		return;
 	}
 
+	/* First call of a FrankenPHP worker request: decide whether to debug it */
+	if (UNEXPECTED(xdebug_frankenphp_reinit_pending()) && !xdebug_frankenphp_request_reinit(execute_data)) {
+		return;
+	}
+
 	if (should_run_user_handler(execute_data)) {
 		xdebug_execute_user_code_begin(execute_data);
 	}

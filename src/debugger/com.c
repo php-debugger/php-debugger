@@ -1043,8 +1043,10 @@ void xdebug_debug_init_if_requested_at_startup(void)
 
 	if (EXPECTED(XG_BASE(observer_active))) {
 		if (
-			xdebug_lib_start_with_request() ||
+			/* First, as RINIT does: it also sets the cookie and IDE key when
+			 * start_with_request=yes starts the session anyway */
 			(!xdebug_lib_never_start_with_request() && xdebug_handle_start_session()) ||
+			xdebug_lib_start_with_request() ||
 			xdebug_lib_start_with_trigger(&found_trigger_value)
 		) {
 			if (found_trigger_value) {

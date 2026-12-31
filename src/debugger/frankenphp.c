@@ -20,6 +20,7 @@
 #include "SAPI.h"
 
 #include "php_xdebug.h"
+#include "base/base.h"
 #include "com.h"
 #include "debugger.h"
 #include "frankenphp.h"
@@ -30,44 +31,6 @@ ZEND_EXTERN_MODULE_GLOBALS(xdebug)
 static int (*original_sapi_activate)(void)   = NULL;
 static int (*original_sapi_deactivate)(void) = NULL;
 static int is_frankenphp = 0;
-
-/* Scan a 'k=v' style string (cookies separated by ';', query string by '&')
- * for one of the trigger variable names at a key boundary. */
-static int has_trigger_in_string(const char *str, char delim)
-{
-	static const char *triggers[] = {
-		"XDEBUG_SESSION", "XDEBUG_TRIGGER",
-		"PHP_DEBUGGER_SESSION", "PHP_DEBUGGER_TRIGGER",
-		NULL
-	};
-	const char **t;
-
-	if (!str) {
-		return 0;
-	}
-
-	for (t = triggers; *t; t++) {
-		size_t len = strlen(*t);
-		const char *p = str;
-
-		while ((p = strstr(p, *t)) != NULL) {
-			char prev = (p == str) ? delim : p[-1];
-			char next = p[len];
-
-			if ((prev == delim || prev == ' ') && next == '=') {
-				return 1;
-			}
-			p += len;
-		}
-	}
-	return 0;
-}
-
-static int has_debug_trigger(void)
-{
-	return has_trigger_in_string(SG(request_info).cookie_data, ';') ||
-	       has_trigger_in_string(SG(request_info).query_string, '&');
-}
 
 int xdebug_frankenphp_in_use(void)
 {
@@ -105,25 +68,16 @@ static int xdebug_frankenphp_sapi_activate(void)
 	XG_DBG(context).do_finish            = 0;
 	XG_DBG(context).do_connect_to_client = 0;
 
-	/* Trigger detection: superglobals are not yet populated this early in the
-	 * SAPI lifecycle, so we read the raw request data. If a trigger is present
-	 * (or start_with_request=yes), arm the connect-on-next-statement flag —
-	 * the existing path in xdebug_debugger_statement_call() picks it up.
-	 *
-	 * Also re-arm the observer for the request: the worker's process-start
-	 * RINIT may have left observer_active=false (no IDE at startup), and
-	 * FrankenPHP does not run RINIT again per request — only sapi_activate.
-	 * Without this, xdebug_execute_begin fast-paths out and never pushes a
-	 * stack frame for the current function. xdebug_debugger_statement_call
-	 * would then bail out on its empty-stack check, so breakpoints in the
-	 * function that triggered the connection (and any function entered
-	 * before observer activation) would be missed. */
-	if (xdebug_lib_start_with_request() || has_debug_trigger()) {
-		XG_DBG(context).do_connect_to_client = 1;
-		XG_BASE(observer_active) = 1;
-	} else {
-		XG_BASE(observer_active) = 0;
-	}
+	XG_DBG(start_session_result) = -1;
+	xdebug_debugger_reset_ide_key();
+
+	/* Whether this request is to be debugged cannot be decided yet: FrankenPHP
+	 * imports the superglobals of the new request only after sapi_activate().
+	 * Leave the observer on, so that the first call of the request reaches
+	 * xdebug_frankenphp_request_reinit(), which runs the normal activation
+	 * checks and turns the observer off again when no session starts. */
+	XG_DBG(context).do_request_reinit = 1;
+	XG_BASE(observer_active)          = 1;
 
 	/* If a debug session is still alive (e.g. user kept it open across
 	 * requests), drain any breakpoint_set / breakpoint_remove the IDE pushed
@@ -139,12 +93,82 @@ static int xdebug_frankenphp_sapi_activate(void)
  * Tears down the DBGp session so the next request starts fresh. */
 static int xdebug_frankenphp_sapi_deactivate(void)
 {
-	if (XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG) && xdebug_is_debug_connection_active()) {
-		XG_DBG(context).handler->remote_deinit(&(XG_DBG(context)));
-		xdebug_mark_debug_connection_not_active();
+	if (XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG)) {
+		if (xdebug_is_debug_connection_active()) {
+			XG_DBG(context).handler->remote_deinit(&(XG_DBG(context)));
+			xdebug_mark_debug_connection_not_active();
+		} else if (XG_BASE(early_connection) && XG_DBG(context).socket >= 0) {
+			/* xdebug_connect_to_client() was the last statement of the
+			 * request, so the handshake never ran. Close the connection, or
+			 * the next request would take it over. */
+			xdebug_close_socket(XG_DBG(context).socket);
+			XG_DBG(context).socket = -1;
+		}
+		XG_BASE(early_connection) = 0;
+
+		/* Code that the worker script runs between two requests belongs to
+		 * neither of them */
+		XG_DBG(context).do_request_reinit = 0;
+		XG_BASE(observer_active)          = 0;
 	}
 
 	return original_sapi_deactivate ? original_sapi_deactivate() : SUCCESS;
+}
+
+/* The program name is the worker script: the outermost user code. RINIT only
+ * leads to it being set when the worker script itself was debugged. */
+static void set_program_name(zend_execute_data *execute_data)
+{
+	zend_string *filename = NULL;
+
+	for (; execute_data; execute_data = execute_data->prev_execute_data) {
+		if (execute_data->func && ZEND_USER_CODE(execute_data->func->type)) {
+			filename = execute_data->func->op_array.filename;
+		}
+	}
+
+	xdebug_debugger_set_program_name(filename ? filename : ZSTR_EMPTY_ALLOC());
+}
+
+/* Called for the first function call of a worker request, before its stack
+ * frame is added. Runs the same activation checks as a normal request does.
+ * Returns whether the observer needs to handle this call. */
+bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data)
+{
+	XG_DBG(context).do_request_reinit = 0;
+
+	/* FrankenPHP has re-armed the superglobals, but might not have built them */
+	zend_is_auto_global_str((char*) ZEND_STRL("_GET"));
+	zend_is_auto_global_str((char*) ZEND_STRL("_POST"));
+	zend_is_auto_global_str((char*) ZEND_STRL("_COOKIE"));
+	zend_is_auto_global_str((char*) ZEND_STRL("_SERVER"));
+	zend_is_auto_global_str((char*) ZEND_STRL("_ENV"));
+
+	/* Drop frames left behind by an earlier request: calls are not popped once
+	 * the observer is turned off part-way through them */
+	xdebug_vector_empty(XG_BASE(stack));
+
+	set_program_name(execute_data);
+	xdebug_debug_init_if_requested_at_startup();
+
+	if (!xdebug_is_debug_connection_active()) {
+		XG_BASE(observer_active) = 0;
+		return false;
+	}
+
+	/* The IDE may have asked for nothing that needs the observer */
+	if (!XG_BASE(observer_active)) {
+		return false;
+	}
+
+	/* Add the frames of the worker loop that this call was made from. The
+	 * frame for the call itself is added by the caller. */
+	xdebug_rebuild_stack();
+	if (EG(current_execute_data) == execute_data) {
+		xdebug_vector_pop(XG_BASE(stack));
+	}
+
+	return true;
 }
 
 void xdebug_frankenphp_minit(void)

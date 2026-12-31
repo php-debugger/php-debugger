@@ -18,11 +18,12 @@ concurrency:
 jobs:
     worker-mode:
         runs-on: ubuntu-latest
-        name: "Worker mode (${{ matrix.opcache_policy }})"
+        name: "Worker mode (PHP ${{ matrix.php_version }}, ${{ matrix.opcache_policy }})"
         timeout-minutes: 20
         strategy:
             fail-fast: false
             matrix:
+                php_version: ["8.4", "8.5"]
                 opcache_policy: [bypass, shared]
         steps:
             -   name: Checkout
@@ -33,4 +34,5 @@ jobs:
                 env:
                     HTTP_PORT: 8080
                     DBGP_PORT: 9003
+                    PHP_VERSION: ${{ matrix.php_version }}
                     OPCACHE_POLICY: ${{ matrix.opcache_policy }}

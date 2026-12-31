@@ -47,6 +47,7 @@ void xdebug_init_debugger_globals(xdebug_debugger_globals_t *xg)
 	xg->context.do_next      = 0;
 	xg->context.do_finish    = 0;
 	xg->context.do_connect_to_client = 0;
+	xg->context.do_request_reinit = 0;
 
 	xg->remote_connection_enabled  = 0;
 	xg->remote_connection_pid      = 0;
@@ -877,19 +878,25 @@ static bool has_get_or_post_variable(const char *name, size_t name_len)
 		xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, name_len) != NULL;
 }
 
-void xdebug_debugger_rinit(void)
+/* Sets the IDE key back to the configured one, dropping a key that was taken
+ * from an earlier request's trigger */
+void xdebug_debugger_reset_ide_key(void)
 {
-	char *idekey;
+	char *idekey = xdebug_debugger_get_ide_key();
 
-	/* Get the ide key for this session */
-	XG_DBG(ide_key) = NULL;
-	idekey = xdebug_debugger_get_ide_key();
+	if (XG_DBG(ide_key)) {
+		xdfree(XG_DBG(ide_key));
+		XG_DBG(ide_key) = NULL;
+	}
 	if (idekey && *idekey) {
-		if (XG_DBG(ide_key)) {
-			xdfree(XG_DBG(ide_key));
-		}
 		XG_DBG(ide_key) = xdstrdup(idekey);
 	}
+}
+
+void xdebug_debugger_rinit(void)
+{
+	/* Get the ide key for this session */
+	xdebug_debugger_reset_ide_key();
 
 	XG_DBG(no_exec) = 0;
 	XG_DBG(start_session_result) = -1;
@@ -930,6 +937,7 @@ void xdebug_debugger_rinit(void)
 	XG_DBG(context).do_next        = 0;
 	XG_DBG(context).do_finish      = 0;
 	XG_DBG(context).do_connect_to_client = 0;
+	XG_DBG(context).do_request_reinit = 0;
 
 	/* Statistics and diagnostics */
 	XG_DBG(context).connected_hostname = NULL;
