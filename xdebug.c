@@ -766,6 +766,16 @@ ZEND_DLEXPORT void xdebug_statement_call(zend_execute_data *frame)
 	zend_op_array *op_array;
 	int            lineno;
 
+#if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
+	if (!XG_BASE(statement_handler_enabled) && XINI_BASE(control_socket_granularity) == XDEBUG_CONTROL_SOCKET_OFF) {
+		return;
+	}
+#else
+	if (!XG_BASE(statement_handler_enabled)) {
+		return;
+	}
+#endif
+
 	if (XDEBUG_MODE_IS_OFF()) {
 		return;
 	}
@@ -776,11 +786,11 @@ ZEND_DLEXPORT void xdebug_statement_call(zend_execute_data *frame)
 
 #if HAVE_XDEBUG_CONTROL_SOCKET_SUPPORT
 	xdebug_control_socket_dispatch();
-#endif
 
 	if (!XG_BASE(statement_handler_enabled)) {
 		return;
 	}
+#endif
 
 	op_array = &frame->func->op_array;
 	lineno = EG(current_execute_data)->opline->lineno;
