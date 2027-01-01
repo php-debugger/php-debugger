@@ -59,6 +59,7 @@ typedef struct _xdebug_base_globals_t {
 	/* in-execution checking */
 	zend_bool  in_execution;
 	zend_bool  observer_active;     /* true when debug session is active or needs init */
+	zend_bool  stack_needs_sync;    /* true when the engine might not report every call to the observer */
 	zend_bool  in_var_serialisation;
 
 	/* Systemd Private Temp */

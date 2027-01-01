@@ -411,23 +411,39 @@ function_stack_entry *xdebug_add_stack_frame(zend_execute_data *zdata, zend_op_a
 	return tmp;
 }
 
+static const zend_op *find_call_opline(zend_execute_data *execute_data)
+{
+	zend_execute_data *caller = execute_data->prev_execute_data;
+
+	return (caller && caller->func && ZEND_USER_CODE(caller->func->type)) ? caller->opline : NULL;
+}
+
+static void link_frame_to_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	fse->execute_data = execute_data->prev_execute_data;
+	fse->call_opline  = find_call_opline(execute_data);
+	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
+		fse->symbol_table = execute_data->symbol_table;
+	}
+}
+
+static function_stack_entry *add_stack_frame_for_running_call(zend_execute_data *execute_data)
+{
+	int                   type = ZEND_USER_CODE(execute_data->func->type) ? XDEBUG_USER_DEFINED : XDEBUG_BUILT_IN;
+	function_stack_entry *fse = xdebug_add_stack_frame(execute_data, &(execute_data->func->op_array), type);
+
+	link_frame_to_call(fse, execute_data);
+
+	return fse;
+}
+
 static void add_stack_frame_recursively(zend_execute_data *execute_data)
 {
-	zend_op_array *op_array;
-	int type;
-	function_stack_entry *fse;
-
 	if (execute_data->prev_execute_data) {
 		add_stack_frame_recursively(execute_data->prev_execute_data);
 	}
 	if (execute_data->func) {
-		op_array = &(execute_data->func->op_array);
-		type = ZEND_USER_CODE(execute_data->func->type) ? XDEBUG_USER_DEFINED : XDEBUG_BUILT_IN;
-		fse = xdebug_add_stack_frame(execute_data, op_array, type);
-		fse->execute_data = execute_data->prev_execute_data;
-		if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-			fse->symbol_table = execute_data->symbol_table;
-		}
+		add_stack_frame_for_running_call(execute_data);
 	}
 }
 
@@ -438,6 +454,12 @@ static void add_stack_frame_recursively(zend_execute_data *execute_data)
  *
  * An error can start a session while no code is running, for example when the
  * main script is being compiled.
+ *
+ * The observer was off until now, so xdebug_observer_init() might have
+ * declined functions that are running, or that are called again later. The
+ * engine never reports their calls, so from here on the stack has to be
+ * compared with what is running, see xdebug_sync_stack(). FrankenPHP does not
+ * need this, as no function is declined there.
  */
 void xdebug_rebuild_stack(void)
 {
@@ -446,6 +468,100 @@ void xdebug_rebuild_stack(void)
 	if (EG(current_execute_data)) {
 		add_stack_frame_recursively(EG(current_execute_data));
 	}
+
+	XG_BASE(stack_needs_sync) = !xdebug_frankenphp_in_use();
+}
+
+static bool frame_is_for_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	return
+		fse->op_array == &(execute_data->func->op_array) &&
+		fse->execute_data == execute_data->prev_execute_data &&
+		/* Tells two calls in the same statement apart */
+		fse->call_opline == find_call_opline(execute_data);
+}
+
+/* Removes the frames above the one for this call, which are for calls that have
+ * returned. Changes nothing, and returns false, if this call has no frame. */
+static bool drop_frames_above_call(zend_execute_data *execute_data)
+{
+	size_t count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
+
+	while (count > 0 && !frame_is_for_call(xdebug_vector_element_get(XG_BASE(stack), count - 1), execute_data)) {
+		count--;
+	}
+
+	if (count == 0) {
+		return false;
+	}
+
+	while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > count) {
+		xdebug_vector_pop(XG_BASE(stack));
+	}
+
+	return true;
+}
+
+static void sync_stack_recursively(zend_execute_data *execute_data)
+{
+	function_stack_entry *fse;
+
+	/* None of the recorded calls is still running */
+	if (!execute_data) {
+		xdebug_vector_empty(XG_BASE(stack));
+		return;
+	}
+
+	if (!execute_data->func) {
+		sync_stack_recursively(execute_data->prev_execute_data);
+		return;
+	}
+
+	if (drop_frames_above_call(execute_data)) {
+		return;
+	}
+
+	/* The stack of a fiber starts with a frame for the fiber itself, and does
+	 * not include the code that resumed it */
+	if (EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom) {
+		fse = XDEBUG_VECTOR_HEAD(XG_BASE(stack));
+
+		if (fse && fse->function.type == XFUNC_FIBER) {
+			while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > 1) {
+				xdebug_vector_pop(XG_BASE(stack));
+			}
+			return;
+		}
+	}
+
+	sync_stack_recursively(execute_data->prev_execute_data);
+
+	fse = add_stack_frame_for_running_call(execute_data);
+	if (fse->user_defined == XDEBUG_USER_DEFINED) {
+		/* The check on function entry did not run for this call. This only
+		 * makes each statement look at the breakpoints, which are still
+		 * compared by file and line. */
+		fse->has_line_breakpoints = true;
+	}
+}
+
+/*
+ * Makes the stack match the calls that are running, with 'execute_data' as the
+ * innermost one: drops the frames of calls that have returned, and adds the
+ * missing ones. Frames of calls that are still running are kept as they are,
+ * since stepping compares their level and function number.
+ *
+ * Only needed while XG_BASE(stack_needs_sync) is set.
+ */
+void xdebug_sync_stack(zend_execute_data *execute_data)
+{
+	/* Code evaluated for the IDE runs on top of the stack that the IDE is
+	 * looking at, which has to be there unchanged afterwards */
+	if (!XG_BASE(stack) || !XG_BASE(observer_active) || !XG_DBG(breakpoints_allowed)) {
+		return;
+	}
+
+	sync_stack_recursively(execute_data);
 }
 
 /** Function interceptors and dispatchers to modules ***********************/
@@ -498,6 +614,10 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 		}
 	}
 
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
+	}
+
 	fse = xdebug_add_stack_frame(execute_data, op_array, XDEBUG_USER_DEFINED);
 	fse->function.internal = 0;
 
@@ -510,10 +630,7 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 	xdebug_control_socket_dispatch();
 #endif
 
-	fse->execute_data = execute_data->prev_execute_data;
-	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-		fse->symbol_table = execute_data->symbol_table;
-	}
+	link_frame_to_call(fse, execute_data);
 
 	/* If we're in an eval, we need to create an ID for it. */
 	if (fse->function.type == XFUNC_EVAL) {
@@ -528,8 +645,14 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 static void xdebug_execute_user_code_end(zend_execute_data *execute_data, zval *retval)
 {
 	zend_op_array        *op_array = &(execute_data->func->op_array);
-	function_stack_entry *fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
+	function_stack_entry *fse;
 	zval *return_value = NULL;
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		drop_frames_above_call(execute_data);
+	}
+
+	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
 
 	if (!xdebug_frame_belongs_to_call(fse, execute_data)) {
 		return;
@@ -646,13 +769,14 @@ static void xdebug_execute_internal_begin(zend_execute_data *execute_data)
 {
 	function_stack_entry *fse;
 
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
+	}
+
 	fse = xdebug_add_stack_frame(execute_data, &execute_data->func->op_array, XDEBUG_BUILT_IN);
 	fse->function.internal = 1;
 
-	fse->execute_data = execute_data->prev_execute_data;
-	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-		fse->symbol_table = execute_data->symbol_table;
-	}
+	link_frame_to_call(fse, execute_data);
 
 	/* Check for entry breakpoints */
 	xdebug_debugger_handle_breakpoints(fse, XDEBUG_BREAKPOINT_TYPE_CALL, NULL);
@@ -668,6 +792,10 @@ static void xdebug_execute_internal_begin(zend_execute_data *execute_data)
 static void xdebug_execute_internal_end(zend_execute_data *execute_data, zval *return_value)
 {
 	function_stack_entry *fse;
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		drop_frames_above_call(execute_data);
+	}
 
 	/* Re-acquire the tail as nested calls through
 	 * nested calls might have reallocated the vector */
@@ -962,6 +1090,7 @@ void xdebug_base_rinit(void)
 {
 	XG_BASE(statement_handler_enabled) = true;
 	XG_BASE(observer_active) = true;
+	XG_BASE(stack_needs_sync) = false;
 	XG_BASE(opcache_disabled_for_request) = false;
 
 	{

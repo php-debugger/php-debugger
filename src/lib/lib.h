@@ -120,6 +120,7 @@ typedef struct _function_stack_entry {
 	xdebug_llist      *declared_vars;
 	HashTable         *symbol_table;
 	zend_execute_data *execute_data;
+	const zend_op     *call_opline; /* what made the call, if that was user code */
 	unsigned char      is_variadic;
 	unsigned char      is_trampoline;
 	unsigned char      arg_done;

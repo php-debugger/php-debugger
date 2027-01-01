@@ -531,6 +531,10 @@ void xdebug_debugger_throw_exception_hook(zend_object *exception, zval *file, zv
 		return;
 	}
 
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && EG(current_execute_data)) {
+		xdebug_sync_stack(EG(current_execute_data));
+	}
+
 	/* Map paths */
 	if (xdebug_debugger_map_remote_to_local(zend_get_executed_filename_ex(), zend_get_executed_lineno(), &mapped_path, &mapped_lineno, &must_free_mapped_path) == XDEBUG_PATH_MAP_RESULT_SKIP) {
 		return;
@@ -592,6 +596,10 @@ void xdebug_debugger_error_cb(zend_string *error_filename, int error_lineno, int
 
 	if (!xdebug_is_debug_connection_active() || !XG_DBG(breakpoints_allowed)) {
 		return;
+	}
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && EG(current_execute_data)) {
+		xdebug_sync_stack(EG(current_execute_data));
 	}
 
 	/* Map paths */
