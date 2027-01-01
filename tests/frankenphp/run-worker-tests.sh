@@ -21,6 +21,9 @@
 #   upon error       a session started by an error must have the full stack,
 #                    also when the error is raised between two requests
 #   carry over       such a session must end before the next request
+#   startup error    an error raised while FrankenPHP imports the request data
+#                    must not affect the activation checks, and a session that
+#                    it starts must have the full stack
 #
 # Run from the repo root:
 #
@@ -28,7 +31,9 @@
 #
 # Environment overrides: IMAGE, HTTP_PORT, DBGP_PORT, POISON_REQUESTS,
 # TRIGGER_REQUESTS, OPCACHE_POLICY (bypass or shared), PHP_VERSION (default
-# 8.4), SKIP_BUILD=1 (reuse an already built image).
+# 8.4), FRANKENPHP_VERSION (default 1, the latest), SKIP_BUILD=1 (reuse an
+# already built image). FrankenPHP before 1.14 calls the worker's error handler
+# while it imports the request data, later releases do not: test both.
 
 set -euo pipefail
 
@@ -39,6 +44,7 @@ POISON_REQUESTS="${POISON_REQUESTS:-200}"
 TRIGGER_REQUESTS="${TRIGGER_REQUESTS:-5}"
 OPCACHE_POLICY="${OPCACHE_POLICY:-bypass}"
 PHP_VERSION="${PHP_VERSION:-8.4}"
+FRANKENPHP_VERSION="${FRANKENPHP_VERSION:-1}"
 CONTAINER="${CONTAINER:-php-debugger-frankenphp-test}"
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -79,8 +85,8 @@ case "$OPCACHE_POLICY" in
 esac
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-	echo "==> building $IMAGE (PHP $PHP_VERSION)"
-	docker build -q --build-arg PHP_VERSION="$PHP_VERSION" -f tests/frankenphp/Dockerfile -t "$IMAGE" . >/dev/null
+	echo "==> building $IMAGE (PHP $PHP_VERSION, FrankenPHP $FRANKENPHP_VERSION)"
+	docker build -q --build-arg PHP_VERSION="$PHP_VERSION" --build-arg FRANKENPHP_VERSION="$FRANKENPHP_VERSION" -f tests/frankenphp/Dockerfile -t "$IMAGE" . >/dev/null
 fi
 
 echo "==> xdebug.opcache_policy=$OPCACHE_POLICY"
@@ -329,6 +335,32 @@ for round in 1 2; do
 	expect 1 "warning after the request" "$URL?warn_after=1"
 	expect 1 "trigger" "$URL?XDEBUG_TRIGGER=1"
 	expect_hits "$round" "a request with a trigger"
+done
+
+# More variables than max_input_vars allows: PHP warns about them while
+# FrankenPHP imports the superglobals
+too_many_fields="a=1&b=1&c=1&d=1&e=1&f=1&g=1"
+
+echo "==> scenario 13: a warning while the request data is imported"
+start_worker "$log" "max_input_vars=5;display_errors=0"
+for round in 1 2; do
+	echo "  round $round"
+	# $_COOKIE is still that of the previous request when the warning is raised
+	expect 0 "no trigger" "$URL"
+	expect 1 "too many fields, session cookie" -b XDEBUG_SESSION=1 -d "$too_many_fields" "$URL"
+	expect_hits "$round" "too many fields, session cookie"
+	expect 0 "too many fields, no trigger" -d "$too_many_fields" "$URL"
+done
+
+echo "==> scenario 14: start_upon_error=yes, with a warning while the request data is imported"
+DBGP_BREAKPOINT="-t exception -x Warning" start_worker "$log" "xdebug.start_with_request=yes;xdebug.start_upon_error=yes;max_input_vars=5;display_errors=0"
+for round in 1 2; do
+	echo "  round $round"
+	# This one turns the observer off and leaves no stack behind
+	expect 0 "XDEBUG_IGNORE" "$URL?XDEBUG_IGNORE=1"
+	expect 1 "too many fields" -d "$too_many_fields" "$URL"
+	[ "$(grep -c '<stack where="frankenphp_handle_request" level="0".*<stack where="{main}" level="1"' "$log" || true)" -eq "$round" ] \
+		|| { cat "$log" >&2; fail "a session started while the request data is imported has the wrong stack"; }
 done
 
 echo "PASS: FrankenPHP worker mode"

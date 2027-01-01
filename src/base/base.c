@@ -693,8 +693,9 @@ static void xdebug_execute_internal_end(zend_execute_data *execute_data, zval *r
 
 static void xdebug_execute_begin(zend_execute_data *execute_data)
 {
-	/* Fast path: skip all work when no debug session is active */
-	if (EXPECTED(!XG_BASE(observer_active))) {
+	/* Fast path: skip all work when no debug session is active, unless it is
+	 * still to be decided whether this FrankenPHP worker request gets one */
+	if (EXPECTED(!XG_BASE(observer_active)) && EXPECTED(!xdebug_frankenphp_reinit_pending())) {
 		return;
 	}
 

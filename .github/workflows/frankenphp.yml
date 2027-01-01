@@ -18,13 +18,20 @@ concurrency:
 jobs:
     worker-mode:
         runs-on: ubuntu-latest
-        name: "Worker mode (PHP ${{ matrix.php_version }}, ${{ matrix.opcache_policy }})"
+        name: "Worker mode (PHP ${{ matrix.php_version }}, FrankenPHP ${{ matrix.frankenphp_version }}, ${{ matrix.opcache_policy }})"
         timeout-minutes: 20
         strategy:
             fail-fast: false
             matrix:
                 php_version: ["8.4", "8.5"]
                 opcache_policy: [bypass, shared]
+                frankenphp_version: ["1"]
+                include:
+                    # Before 1.14, FrankenPHP calls the worker's error handler
+                    # while it imports the data of a request
+                    -   php_version: "8.4"
+                        opcache_policy: bypass
+                        frankenphp_version: "1.13.0"
         steps:
             -   name: Checkout
                 uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,4 +42,5 @@ jobs:
                     HTTP_PORT: 8080
                     DBGP_PORT: 9003
                     PHP_VERSION: ${{ matrix.php_version }}
+                    FRANKENPHP_VERSION: ${{ matrix.frankenphp_version }}
                     OPCACHE_POLICY: ${{ matrix.opcache_policy }}

@@ -5,8 +5,13 @@
 ignore_user_abort(true);
 
 // Throw on warnings, as the error handlers of Laravel and Symfony do. Only for
-// E_WARNING, so that the E_USER_WARNING in lib.php reaches the debugger.
-set_error_handler(static function (int $type, string $message, string $file, int $line): never {
+// E_WARNING, so that the E_USER_WARNING in lib.php reaches the debugger. The one
+// about too many request variables goes on to PHP's own handler: it is raised
+// before the request has started, where FrankenPHP before 1.14 calls this one.
+set_error_handler(static function (int $type, string $message, string $file, int $line): bool {
+    if (str_contains($message, 'Input variables exceeded')) {
+        return false;
+    }
     throw new ErrorException($message, 0, $type, $file, $line);
 }, E_WARNING);
 

@@ -37,8 +37,10 @@ void xdebug_frankenphp_mshutdown(void);
  * debug session is active right now. */
 int xdebug_frankenphp_in_use(void);
 
-/* True from the start of a worker request until its first function call. RINIT
- * clears it, so it is never set for requests that run the normal lifecycle. */
+/* True from the start of a worker request until its first function call after
+ * the superglobals were imported. The observer is off in the meantime, unless a
+ * session starts. RINIT clears it, so it is never set for requests that run the
+ * normal lifecycle. */
 #define xdebug_frankenphp_reinit_pending() (XG_DBG(context).do_request_reinit)
 
 bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data);

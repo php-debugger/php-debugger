@@ -5,6 +5,7 @@
 #   docker build -f tests/frankenphp/Dockerfile -t php-debugger-frankenphp .
 #
 # Another PHP version: add --build-arg PHP_VERSION=8.5
+# Another FrankenPHP version: add --build-arg FRANKENPHP_VERSION=1.13.0
 #
 # Run (host listens on 9003 for the IDE):
 #   docker run --rm -p 8080:80 \
@@ -13,8 +14,9 @@
 #     php-debugger-frankenphp
 
 ARG PHP_VERSION=8.4
+ARG FRANKENPHP_VERSION=1
 
-FROM dunglas/frankenphp:1-php${PHP_VERSION} AS build
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION} AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential autoconf pkg-config git \
@@ -34,7 +36,7 @@ RUN phpize --clean 2>/dev/null || true \
  && cp modules/php_debugger.so "$(php-config --extension-dir)/"
 
 # ---- runtime ----
-FROM dunglas/frankenphp:1-php${PHP_VERSION}
+FROM dunglas/frankenphp:${FRANKENPHP_VERSION}-php${PHP_VERSION}
 
 # Copy the whole versioned extensions dir so the .so lands at the exact
 # path PHP's `extension_dir` points to.

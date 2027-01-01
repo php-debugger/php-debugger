@@ -96,12 +96,13 @@ static int xdebug_frankenphp_sapi_activate(void)
 
 	/* Whether this request is to be debugged cannot be decided yet: FrankenPHP
 	 * imports the superglobals of the new request only after sapi_activate().
-	 * Leave the observer on, so that the first call of the request reaches
+	 * The flag makes the first call of the request reach
 	 * xdebug_frankenphp_request_reinit(), which runs the normal activation
-	 * checks and turns the observer off again when no session starts, unless
-	 * on-demand debugging is enabled. */
+	 * checks. The observer stays off until then, as calls are not recorded
+	 * yet: a session that an error starts during the import has to rebuild
+	 * the stack. */
 	XG_DBG(context).do_request_reinit = 1;
-	XG_BASE(observer_active)          = 1;
+	XG_BASE(observer_active)          = 0;
 
 	return result;
 }
@@ -123,11 +124,20 @@ static int xdebug_frankenphp_sapi_deactivate(void)
 	return original_sapi_deactivate ? original_sapi_deactivate() : SUCCESS;
 }
 
-/* Called for the first function call of a worker request, before its stack
- * frame is added. Runs the same activation checks as a normal request does.
- * Returns whether the observer needs to handle this call. */
+/* Called for the function calls of a worker request until the activation
+ * checks have run, before the stack frame is added. Runs the same checks as a
+ * normal request does. Returns whether the observer needs to handle this call. */
 bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data)
 {
+	/* FrankenPHP is still importing the superglobals, and a warning about the
+	 * request data called the application's error handler (FrankenPHP 1.14
+	 * turns that handler off here, older releases do not). Some superglobals
+	 * are still those of the previous request, so leave the checks to a later
+	 * call. Only a session that has started already needs this one. */
+	if (!SG(sapi_started)) {
+		return XG_BASE(observer_active);
+	}
+
 	XG_DBG(context).do_request_reinit = 0;
 
 	/* FrankenPHP has re-armed the superglobals, but might not have built them */
@@ -140,6 +150,12 @@ bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data)
 	/* Drop frames left behind by an earlier request: calls are not popped once
 	 * the observer is turned off part-way through them */
 	xdebug_vector_empty(XG_BASE(stack));
+
+	/* The checks only start a session while the observer is on. If an error
+	 * started one already, its IDE decided whether the observer is needed. */
+	if (!xdebug_is_debug_connection_active()) {
+		XG_BASE(observer_active) = 1;
+	}
 
 	xdebug_debug_init_if_requested_at_startup();
 

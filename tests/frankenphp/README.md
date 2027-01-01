@@ -24,12 +24,15 @@ makes a single connection attempt when no IDE is listening. With on-demand
 debugging enabled, it checks that a connection opened by the last call of a
 request is not reopened for the next one, that a session started by an error has
 the full stack, and that a session started between two requests does not carry
-over into the next one.
+over into the next one. Finally, it checks that a warning raised while FrankenPHP
+imports the request data neither affects the activation checks nor starts a
+session with an incomplete stack.
 
 Requests must go to `/worker.php`: `/` runs `index.php` outside of the worker.
 
 Overrides: `IMAGE`, `HTTP_PORT` (default 8081), `DBGP_PORT` (default 9004,
-because an IDE usually holds 9003), `PHP_VERSION` (default 8.4), `OPCACHE_POLICY`,
+because an IDE usually holds 9003), `PHP_VERSION` (default 8.4),
+`FRANKENPHP_VERSION` (default 1, the latest), `OPCACHE_POLICY`,
 `POISON_REQUESTS`, `TRIGGER_REQUESTS`,
 `SKIP_BUILD=1` to reuse an image you already built.
 
