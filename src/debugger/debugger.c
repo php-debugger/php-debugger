@@ -100,6 +100,39 @@ void xdebug_debugger_set_program_name(zend_string *filename)
 	}
 }
 
+/* A session can start before the program name is known: it is set when the
+ * observer sees the first call of a request, which does not happen while the
+ * observer is off, nor before the main script has been compiled. Use the
+ * outermost user code, or if none is running the script that is being compiled
+ * or that was requested. */
+void xdebug_debugger_detect_program_name(void)
+{
+	zend_execute_data *execute_data;
+	zend_string       *filename = NULL;
+
+	if (XG_DBG(context).program_name) {
+		return;
+	}
+
+	for (execute_data = EG(current_execute_data); execute_data; execute_data = execute_data->prev_execute_data) {
+		if (execute_data->func && ZEND_USER_CODE(execute_data->func->type)) {
+			filename = execute_data->func->op_array.filename;
+		}
+	}
+
+	if (!filename) {
+		filename = zend_get_compiled_filename();
+	}
+
+	if (filename) {
+		XG_DBG(context).program_name = zend_string_copy(filename);
+	} else {
+		const char *requested = SG(request_info).path_translated ? SG(request_info).path_translated : "";
+
+		XG_DBG(context).program_name = zend_string_init(requested, strlen(requested), 0);
+	}
+}
+
 /* Remote debugger helper functions */
 static int xdebug_handle_hit_value(xdebug_brk_info *brk_info)
 {
@@ -960,6 +993,7 @@ void xdebug_debugger_post_deactivate(void)
 	}
 	if (XG_DBG(context).program_name) {
 		zend_string_release(XG_DBG(context).program_name);
+		XG_DBG(context).program_name = NULL;
 	}
 
 	if (XG_DBG(ide_key)) {

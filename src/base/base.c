@@ -434,13 +434,18 @@ static void add_stack_frame_recursively(zend_execute_data *execute_data)
 /*
  * This function rebuilds the stack when the debugger is activated after
  * being previously deactivated. This rebuild deliberately does not fire entry side-effects,
- * like recording eval functions or checking function entry breakpoints
+ * like recording eval functions or checking function entry breakpoints.
+ *
+ * An error can start a session while no code is running, for example when the
+ * main script is being compiled.
  */
 void xdebug_rebuild_stack(void)
 {
 	xdebug_vector_empty(XG_BASE(stack));
 
-	add_stack_frame_recursively(EG(current_execute_data));
+	if (EG(current_execute_data)) {
+		add_stack_frame_recursively(EG(current_execute_data));
+	}
 }
 
 /** Function interceptors and dispatchers to modules ***********************/

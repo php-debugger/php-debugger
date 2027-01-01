@@ -2136,6 +2136,7 @@ static int attach_context_vars(xdebug_xml_node *node, xdebug_var_export_options 
 	}
 
 	if (
+		EG(current_execute_data) && /* no code is running while the main script is compiled */
 		ZEND_USER_CODE(EG(current_execute_data)->func->type) &&
 		EG(current_execute_data)->opline->opcode == ZEND_EXT_STMT &&
 		(

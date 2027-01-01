@@ -687,6 +687,7 @@ static void xdebug_init_debugger(void)
 	if (XG_DBG(context).socket >= 0) {
 		xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Connected to debugging client: %s.", connection_attempts->d);
 		xdebug_mark_debug_connection_pending();
+		xdebug_debugger_detect_program_name();
 
 		if (!XG_DBG(context).handler->remote_init(&(XG_DBG(context)), XDEBUG_REQ)) {
 			/* The request could not be started, close the socket to prevent fd leak */
@@ -841,6 +842,12 @@ void xdebug_debug_init_if_requested_on_connect_to_client(void)
 void xdebug_debug_init_if_requested_on_error(void)
 {
 	if (!xdebug_lib_start_upon_error()) {
+		return;
+	}
+
+	/* There is no stack outside of a request, for example while the SAPI is
+	 * still reading it. RINIT would close a session that started there. */
+	if (!XG_BASE(stack)) {
 		return;
 	}
 
