@@ -96,7 +96,6 @@ int xdebug_dbgp_stream_output(const char *string, unsigned int length);
 int xdebug_dbgp_notification(xdebug_con *context, xdebug_str *filename, long lineno, int type, char *type_string, char *message);
 int xdebug_dbgp_user_notify(xdebug_con *context, zend_string *filename, long lineno, zval *data);
 int xdebug_dbgp_register_eval_id(xdebug_con *context, function_stack_entry *fse);
-int xdebug_dbgp_poll_pending(xdebug_con *context);
 
 extern xdebug_remote_handler xdebug_handler_dbgp;
 

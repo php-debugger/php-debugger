@@ -20,6 +20,7 @@
 #   on demand        a connection that was never used must not be reopened
 #   upon error       a session started by an error must have the full stack,
 #                    also when the error is raised between two requests
+#   carry over       such a session must end before the next request
 #
 # Run from the repo root:
 #
@@ -308,6 +309,26 @@ for round in 1 2; do
 	stack="$(grep '<stack ' "$log" | tail -1 || true)"
 	[[ "$stack" == *'where="after_request"'* && "$stack" != *'where="frankenphp_handle_request"'* ]] \
 		|| { cat "$log" >&2; fail "a session started by an error between two requests has the wrong stack"; }
+done
+
+echo "==> scenario 12: a session started between two requests does not carry over"
+start_worker "$log" "xdebug.on_demand_debugging_enabled=1;xdebug.start_upon_error=yes;display_errors=0"
+# expect_hits <total> <label>: every request runs the line with the breakpoint
+expect_hits() {
+	sleep 0.3
+	[ "$(hits "$log")" -eq "$1" ] || { cat "$log" >&2; fail "$2: expected $1 breakpoint(s) hit so far, got $(hits "$log")"; }
+}
+for round in 1 2; do
+	echo "  round $round"
+	expect 1 "warning after the request" "$URL?warn_after=1"
+	expect 0 "no trigger" "$URL"
+	expect_hits $(( round - 1 )) "a request without a trigger"
+	expect 1 "warning after the request" "$URL?warn_after=1"
+	expect 0 "XDEBUG_IGNORE" "$URL?XDEBUG_IGNORE=1"
+	expect_hits $(( round - 1 )) "a request with XDEBUG_IGNORE"
+	expect 1 "warning after the request" "$URL?warn_after=1"
+	expect 1 "trigger" "$URL?XDEBUG_TRIGGER=1"
+	expect_hits "$round" "a request with a trigger"
 done
 
 echo "PASS: FrankenPHP worker mode"

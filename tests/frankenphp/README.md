@@ -22,8 +22,9 @@ requests: GET, POST and cookie triggers, `xdebug.trigger_value`,
 `XDEBUG_SESSION_STOP`, that array-valued triggers are ignored, and that a request
 makes a single connection attempt when no IDE is listening. With on-demand
 debugging enabled, it checks that a connection opened by the last call of a
-request is not reopened for the next one, and that a session started by an error
-has the full stack.
+request is not reopened for the next one, that a session started by an error has
+the full stack, and that a session started between two requests does not carry
+over into the next one.
 
 Requests must go to `/worker.php`: `/` runs `index.php` outside of the worker.
 
@@ -129,24 +130,18 @@ pause, a request with one must, and repeated debug requests against the same
 worker must all pause. What is left needs either a real IDE or a clean
 shutdown, so it stays a hand check.
 
-### 1. Breakpoint added between requests (the `xdebug_dbgp_poll_pending` test)
+### 1. Breakpoint changed between requests
 
-Open `tests/frankenphp/app/index.php` in your IDE, then:
+Each worker request has its own debug session, for which the IDE sends its
+current breakpoints again. Open `tests/frankenphp/app/index.php` in your IDE,
+then:
 
 1. Set a breakpoint on **line 4** (`$pid = getmypid();`).
 2. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php` → pauses on
    line 4. Resume (F9).
-3. **Move the breakpoint to line 5** (`$now = ...`) while the worker is
-   idle. The IDE sends `breakpoint_remove` + `breakpoint_set` to the
-   socket of the (now idle) worker thread — those commands sit queued.
-4. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php`.
-
-   The next `sapi_module.activate` calls `xdebug_dbgp_poll_pending()`,
-   which drains the queued commands and registers the new breakpoint.
-   PhpStorm pauses on line 5.
-
-   **Without the poll, the IDE's queued `breakpoint_set` is silently
-   ignored and the new breakpoint is never honored.**
+3. **Move the breakpoint to line 5** (`$now = ...`) while the worker is idle.
+4. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php` → pauses
+   on line 5, and not on line 4.
 
 ### 2. Logs
 

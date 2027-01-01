@@ -37,6 +37,23 @@ int xdebug_frankenphp_in_use(void)
 	return is_frankenphp;
 }
 
+/* Closes the debug session, or a connection that was never used for one */
+static void close_connection(void)
+{
+	if (xdebug_is_debug_connection_active()) {
+		XG_DBG(context).handler->remote_deinit(&(XG_DBG(context)));
+		xdebug_mark_debug_connection_not_active();
+	} else if (XG_BASE(early_connection) && XG_DBG(context).socket >= 0) {
+		/* xdebug_connect_to_client() was the last statement that ran, so the
+		 * handshake never did. Close the connection, or the next request
+		 * would take it over. The callers clear do_connect_to_client, which
+		 * stops the next statement from connecting again. */
+		xdebug_close_socket(XG_DBG(context).socket);
+		XG_DBG(context).socket = -1;
+	}
+	XG_BASE(early_connection) = 0;
+}
+
 /* Per-request reset, called at the start of each FrankenPHP worker request. */
 static int xdebug_frankenphp_sapi_activate(void)
 {
@@ -54,6 +71,12 @@ static int xdebug_frankenphp_sapi_activate(void)
 	 * that generation ends, and MINIT does not run again when FrankenPHP
 	 * starts the next one (max_requests, a watcher restart, a crash). */
 	xdebug_disable_opcache_optimizer();
+
+	/* Code that the worker script runs between two requests can start a
+	 * session too, for example on an error. It must not carry over into this
+	 * request, which has its own activation checks. This comes before the
+	 * reset, as the IDE can still send commands while the session closes. */
+	close_connection();
 
 	/* Reset per-request debugger flags. The full RINIT path already ran once
 	 * for the worker; here we only undo state that should not leak across
@@ -80,13 +103,6 @@ static int xdebug_frankenphp_sapi_activate(void)
 	XG_DBG(context).do_request_reinit = 1;
 	XG_BASE(observer_active)          = 1;
 
-	/* If a debug session is still alive (e.g. user kept it open across
-	 * requests), drain any breakpoint_set / breakpoint_remove the IDE pushed
-	 * while the worker was busy. */
-	if (xdebug_is_debug_connection_active() && XG_DBG(context).handler && XG_DBG(context).handler->remote_poll_pending) {
-		XG_DBG(context).handler->remote_poll_pending(&(XG_DBG(context)));
-	}
-
 	return result;
 }
 
@@ -95,19 +111,7 @@ static int xdebug_frankenphp_sapi_activate(void)
 static int xdebug_frankenphp_sapi_deactivate(void)
 {
 	if (XDEBUG_MODE_IS(XDEBUG_MODE_STEP_DEBUG)) {
-		if (xdebug_is_debug_connection_active()) {
-			XG_DBG(context).handler->remote_deinit(&(XG_DBG(context)));
-			xdebug_mark_debug_connection_not_active();
-		} else if (XG_BASE(early_connection) && XG_DBG(context).socket >= 0) {
-			/* xdebug_connect_to_client() was the last statement of the
-			 * request, so the handshake never ran. Close the connection, or
-			 * the next request would take it over. Clearing
-			 * do_connect_to_client below stops the worker loop's next
-			 * statement from connecting again. */
-			xdebug_close_socket(XG_DBG(context).socket);
-			XG_DBG(context).socket = -1;
-		}
-		XG_BASE(early_connection) = 0;
+		close_connection();
 
 		/* Code that the worker script runs between two requests belongs to
 		 * neither of them */
@@ -117,21 +121,6 @@ static int xdebug_frankenphp_sapi_deactivate(void)
 	}
 
 	return original_sapi_deactivate ? original_sapi_deactivate() : SUCCESS;
-}
-
-/* The program name is the worker script: the outermost user code. RINIT only
- * leads to it being set when the worker script itself was debugged. */
-static void set_program_name(zend_execute_data *execute_data)
-{
-	zend_string *filename = NULL;
-
-	for (; execute_data; execute_data = execute_data->prev_execute_data) {
-		if (execute_data->func && ZEND_USER_CODE(execute_data->func->type)) {
-			filename = execute_data->func->op_array.filename;
-		}
-	}
-
-	xdebug_debugger_set_program_name(filename ? filename : ZSTR_EMPTY_ALLOC());
 }
 
 /* Called for the first function call of a worker request, before its stack
@@ -152,7 +141,6 @@ bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data)
 	 * the observer is turned off part-way through them */
 	xdebug_vector_empty(XG_BASE(stack));
 
-	set_program_name(execute_data);
 	xdebug_debug_init_if_requested_at_startup();
 
 	/* With on-demand debugging a session can still start later in the request,
