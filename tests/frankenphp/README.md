@@ -19,8 +19,11 @@ fresh worker as a control.
 It then checks that worker requests follow the same activation rules as normal
 requests: GET, POST and cookie triggers, `xdebug.trigger_value`,
 `xdebug.start_with_request`, `XDEBUG_IGNORE`, `XDEBUG_SESSION_START` and
-`XDEBUG_SESSION_STOP`, and that a request makes a single connection attempt when
-no IDE is listening.
+`XDEBUG_SESSION_STOP`, that array-valued triggers are ignored, and that a request
+makes a single connection attempt when no IDE is listening. With on-demand
+debugging enabled, it checks that a connection opened by the last call of a
+request is not reopened for the next one, and that a session started by an error
+has the full stack.
 
 Requests must go to `/worker.php`: `/` runs `index.php` outside of the worker.
 

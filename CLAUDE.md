@@ -89,7 +89,7 @@ Global state lives in `zend_xdebug_globals` (defined in `php_xdebug.h`): two par
 
 The "early connection" path (`xdebug.c` RINIT, `xg->early_connection`) attempts to attach the DBGp client at request init so the observer-based statement handler can decide whether to install itself for the request. When no client is reachable and `on_demand_debugging_enabled=0`, the statement handler stays uninstalled — this is the optimization that delivers the "near-zero overhead" claim. Setting `on_demand_debugging_enabled=1` keeps it installed regardless, supporting `xdebug_break()` / late `xdebug_connect_to_client()`.
 
-FrankenPHP workers (`src/debugger/frankenphp.c`) do not run RINIT per request, only `sapi_module.activate`, where the superglobals are not there yet. That hook resets the per-request state and sets `do_request_reinit`; the first function call of the request then runs the normal activation checks (`xdebug_frankenphp_request_reinit()`) and turns the observer off again when no session starts. Test it with `tests/frankenphp/run-worker-tests.sh` (needs Docker).
+FrankenPHP workers (`src/debugger/frankenphp.c`) do not run RINIT per request, only `sapi_module.activate`, where the superglobals are not there yet. That hook resets the per-request state and sets `do_request_reinit`; the first function call of the request then runs the normal activation checks (`xdebug_frankenphp_request_reinit()`) and turns the observer off again when no session starts, unless `on_demand_debugging_enabled=1`. Test it with `tests/frankenphp/run-worker-tests.sh` (needs Docker).
 
 ### `src/debugger/` — DBGp protocol
 

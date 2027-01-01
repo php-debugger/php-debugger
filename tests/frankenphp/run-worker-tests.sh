@@ -17,6 +17,8 @@
 #   no breakpoints   the IDE sets none — later triggers must still connect
 #   activation       one worker per start_with_request / trigger_value setting
 #   no IDE           a request must try to connect only once
+#   on demand        a connection that was never used must not be reopened
+#   upon error       a session started by an error must have the full stack
 #
 # Run from the repo root:
 #
@@ -182,7 +184,7 @@ expect() {
 	shift 2
 
 	before="$(sessions "$log")"
-	curl -fsS -o /dev/null -D "$workdir/headers" "$@" || fail "$label: request failed"
+	curl -fsS -m 10 -o /dev/null -D "$workdir/headers" "$@" || fail "$label: request failed"
 	sleep 0.2
 	got=$(( $(sessions "$log") - before ))
 	echo "    $label: $got session(s)"
@@ -228,6 +230,9 @@ for round in 1 2; do
 	expect_cookie PHP_DEBUGGER_SESSION=deleted
 	expect 0 "XDEBUG_SESSION_STOP without a session" "$URL?XDEBUG_SESSION_STOP=1"
 	expect_cookie XDEBUG_SESSION=deleted
+	# Arrays: these must not reach the worker's error handler, which throws
+	expect 0 "XDEBUG_SESSION_START[]" "$URL?XDEBUG_SESSION_START%5B%5D=x"
+	expect 0 "XDEBUG_TRIGGER[]" "$URL?XDEBUG_TRIGGER%5B%5D=x"
 done
 
 echo "==> scenario 5: trigger_value"
@@ -268,5 +273,24 @@ curl -fsS -o /dev/null "$URL?XDEBUG_TRIGGER=1"
 attempts=$(( $(failures) - before ))
 echo "    connection attempts: $attempts"
 [ "$attempts" -eq 1 ] || fail "expected 1 connection attempt, got $attempts"
+
+echo "==> scenario 9: xdebug_connect_to_client() is the last call of a request"
+start_worker "$log" "xdebug.on_demand_debugging_enabled=1"
+for round in 1 2; do
+	echo "  round $round"
+	# A second connection would come from the worker loop, and stay open for
+	# the next request
+	expect 1 "xdebug_connect_to_client()" "$URL?connect=1"
+	expect 0 "next request" "$URL"
+done
+
+echo "==> scenario 10: start_upon_error=yes with on-demand debugging"
+DBGP_BREAKPOINT="-t exception -x Warning" start_worker "$log" "xdebug.on_demand_debugging_enabled=1;xdebug.start_upon_error=yes;display_errors=0"
+for round in 1 2; do
+	echo "  round $round"
+	expect 0 "no error" "$URL"
+	expect 1 "warning" "$URL?warn=1"
+	[ "$(stacks_ok "$log")" -eq "$round" ] || { cat "$log" >&2; fail "a session started by an error has an incomplete stack"; }
+done
 
 echo "PASS: FrankenPHP worker mode"

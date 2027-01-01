@@ -53,6 +53,9 @@ def handle_one(conn, addr, label):
     print(f"[{label}] connected from {addr}", flush=True)
     init = read_packet(conn)
     print(f"<<< init: {init}", flush=True)
+    if init is None:
+        print(f"[{label}] disconnected", flush=True)
+        return
 
     txn = 1
     if BREAKPOINT:

@@ -867,17 +867,20 @@ void xdebug_update_ide_key(char *new_key)
 	XG_DBG(ide_key) = xdstrdup(new_key);
 }
 
+/* Values that are not strings, such as the array from '?XDEBUG_SESSION_START[]=',
+ * are ignored. Converting one raises a warning, and in a FrankenPHP worker that
+ * calls the application's error handler from within the activation checks. */
 static zval *find_session_start_variable(const char *name)
 {
 	zval *value;
 
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_ENV, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_ENV, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_GET, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_GET, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
 

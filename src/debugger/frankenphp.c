@@ -75,7 +75,8 @@ static int xdebug_frankenphp_sapi_activate(void)
 	 * imports the superglobals of the new request only after sapi_activate().
 	 * Leave the observer on, so that the first call of the request reaches
 	 * xdebug_frankenphp_request_reinit(), which runs the normal activation
-	 * checks and turns the observer off again when no session starts. */
+	 * checks and turns the observer off again when no session starts, unless
+	 * on-demand debugging is enabled. */
 	XG_DBG(context).do_request_reinit = 1;
 	XG_BASE(observer_active)          = 1;
 
@@ -100,7 +101,9 @@ static int xdebug_frankenphp_sapi_deactivate(void)
 		} else if (XG_BASE(early_connection) && XG_DBG(context).socket >= 0) {
 			/* xdebug_connect_to_client() was the last statement of the
 			 * request, so the handshake never ran. Close the connection, or
-			 * the next request would take it over. */
+			 * the next request would take it over. Clearing
+			 * do_connect_to_client below stops the worker loop's next
+			 * statement from connecting again. */
 			xdebug_close_socket(XG_DBG(context).socket);
 			XG_DBG(context).socket = -1;
 		}
@@ -108,8 +111,9 @@ static int xdebug_frankenphp_sapi_deactivate(void)
 
 		/* Code that the worker script runs between two requests belongs to
 		 * neither of them */
-		XG_DBG(context).do_request_reinit = 0;
-		XG_BASE(observer_active)          = 0;
+		XG_DBG(context).do_request_reinit    = 0;
+		XG_DBG(context).do_connect_to_client = 0;
+		XG_BASE(observer_active)             = 0;
 	}
 
 	return original_sapi_deactivate ? original_sapi_deactivate() : SUCCESS;
@@ -151,7 +155,9 @@ bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data)
 	set_program_name(execute_data);
 	xdebug_debug_init_if_requested_at_startup();
 
-	if (!xdebug_is_debug_connection_active()) {
+	/* With on-demand debugging a session can still start later in the request,
+	 * and one that starts on an error needs the stack to be there already */
+	if (!xdebug_is_debug_connection_active() && !XINI_DBG(on_demand_debugging_enabled)) {
 		XG_BASE(observer_active) = 0;
 		return false;
 	}
