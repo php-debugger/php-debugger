@@ -17,12 +17,14 @@ require_once __DIR__ . '/../utils.inc';
 var_dump($_GET);
 
 $log = file_get_contents(getTmpFile('start_with_request_trigger_array_value.txt'));
-unlink(getTmpFile('start_with_request_trigger_array_value.txt'));
 
 var_dump(str_contains($log, 'so not activating'));
 var_dump(str_contains($log, 'Connecting to'));
+
+// Warns on Windows, where the log file is still open
+unlink(getTmpFile('start_with_request_trigger_array_value.txt'));
 ?>
---EXPECT--
+--EXPECTF--
 array(2) {
   ["XDEBUG_SESSION_START"]=>
   array(1) {
@@ -36,4 +38,4 @@ array(2) {
   }
 }
 bool(true)
-bool(false)
+bool(false)%A
