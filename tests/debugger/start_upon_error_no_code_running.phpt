@@ -10,7 +10,9 @@ check_reqs('!win; PHP >= 8.4; dbgp');
 /* The first request is debugged, which installs the error callback for the
  * whole process. The IDE is gone for the later requests. Their errors come
  * from compiling the main script, when no code is running, and from reading
- * the request body, when there is no stack yet either. */
+ * the request body, when there is no stack yet either. That one is about too
+ * many variables, as from PHP 8.6 on the built-in server answers a body larger
+ * than post_max_size without starting a request. */
 function freePort(): int
 {
 	$socket = stream_socket_server('tcp://127.0.0.1:0');
@@ -50,7 +52,7 @@ $server = proc_open(
 	'exec ' . getenv('TEST_PHP_EXECUTABLE') . ' ' . getenv('TEST_PHP_ARGS')
 	. ' -d xdebug.mode=debug -d xdebug.start_with_request=trigger -d xdebug.start_upon_error=yes'
 	. " -d xdebug.client_host=127.0.0.1 -d xdebug.client_port=$dbgpPort"
-	. " -d display_errors=0 -d post_max_size=10 -S 127.0.0.1:$httpPort -t " . escapeshellarg($dir),
+	. " -d display_errors=0 -d max_input_vars=10 -S 127.0.0.1:$httpPort -t " . escapeshellarg($dir),
 	[1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
 	$pipes
 );
@@ -68,7 +70,7 @@ echo "debugged:        ", body($conn), "\n";
 fclose($ide);
 
 echo "compile error:   ", body(request($httpPort, '/deprecated.php')), "\n";
-echo "POST too large:  ", body(request($httpPort, '/clean.php', str_repeat('a=1&', 50))), "\n";
+echo "too many fields: ", body(request($httpPort, '/clean.php', str_repeat('a=1&', 50))), "\n";
 /* With an IDE listening again, the session must name the script of its own
  * request. The requests have no trigger, so the observer is off. */
 $listener = stream_socket_server("tcp://127.0.0.1:$dbgpPort");
@@ -83,7 +85,7 @@ foreach (['/deprecated.php', '/warning.php'] as $uri) {
 }
 
 /* An error from before the request has started does not start a session */
-echo "POST too large:  ", body(request($httpPort, '/clean.php', str_repeat('a=1&', 50))), ", ";
+echo "too many fields: ", body(request($httpPort, '/clean.php', str_repeat('a=1&', 50))), ", ";
 echo @stream_socket_accept($listener, 0.2) ? "session" : "no session", "\n";
 fclose($listener);
 
@@ -99,8 +101,8 @@ rmdir($dir);
 --EXPECT--
 debugged:        ran
 compile error:   ran
-POST too large:  ran
+too many fields: ran
 session for:     /deprecated.php, ran
 session for:     /warning.php, ran
-POST too large:  ran, no session
+too many fields: ran, no session
 server running:  true
