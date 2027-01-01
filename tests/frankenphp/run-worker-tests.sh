@@ -18,7 +18,8 @@
 #   activation       one worker per start_with_request / trigger_value setting
 #   no IDE           a request must try to connect only once
 #   on demand        a connection that was never used must not be reopened
-#   upon error       a session started by an error must have the full stack
+#   upon error       a session started by an error must have the full stack,
+#                    also when the error is raised between two requests
 #
 # Run from the repo root:
 #
@@ -291,6 +292,22 @@ for round in 1 2; do
 	expect 0 "no error" "$URL"
 	expect 1 "warning" "$URL?warn=1"
 	[ "$(stacks_ok "$log")" -eq "$round" ] || { cat "$log" >&2; fail "a session started by an error has an incomplete stack"; }
+done
+
+echo "==> scenario 11: start_upon_error=yes, with the error raised between two requests"
+DBGP_BREAKPOINT="-t exception -x Warning" start_worker "$log" "xdebug.on_demand_debugging_enabled=1;xdebug.start_upon_error=yes;display_errors=0"
+for round in 1 2; do
+	echo "  round $round"
+	expect 0 "no error" "$URL"
+	expect 1 "warning after the request" "$URL?warn_after=1"
+	# The response does not wait for this code, so the stack can come later
+	for _ in $(seq 1 20); do
+		[ "$(grep -c '<stack ' "$log" || true)" -ge "$round" ] && break
+		sleep 0.1
+	done
+	stack="$(grep '<stack ' "$log" | tail -1 || true)"
+	[[ "$stack" == *'where="after_request"'* && "$stack" != *'where="frankenphp_handle_request"'* ]] \
+		|| { cat "$log" >&2; fail "a session started by an error between two requests has the wrong stack"; }
 done
 
 echo "PASS: FrankenPHP worker mode"

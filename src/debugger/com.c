@@ -51,6 +51,7 @@
 
 #include "com.h"
 
+#include "base/base.h"
 #include "debugger_private.h"
 #include "handler_dbgp.h"
 #include "ip_info.h"
@@ -844,6 +845,11 @@ void xdebug_debug_init_if_requested_on_error(void)
 	}
 
 	if (!xdebug_is_debug_connection_active()) {
+		/* Calls are not recorded while the observer is off, which it is for
+		 * code that a FrankenPHP worker runs between two requests */
+		if (!XG_BASE(observer_active)) {
+			xdebug_rebuild_stack();
+		}
 		xdebug_init_debugger();
 	}
 }

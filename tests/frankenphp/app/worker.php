@@ -10,9 +10,16 @@ set_error_handler(static function (int $type, string $message, string $file, int
     throw new ErrorException($message, 0, $type, $file, $line);
 }, E_WARNING);
 
+// Code that runs between two requests, such as a framework's cleanup
+function after_request(): void {
+    trigger_error('warning between requests', E_USER_WARNING);
+}
+
 $counter = 0;
-$handler = static function () use (&$counter) {
+$warn_after = false;
+$handler = static function () use (&$counter, &$warn_after) {
     $counter++;
+    $warn_after = isset($_GET['warn_after']);
     if (isset($_GET['connect'])) {
         // No statement of this request may run after the call
         return xdebug_connect_to_client();
@@ -22,4 +29,7 @@ $handler = static function () use (&$counter) {
 
 while (frankenphp_handle_request($handler)) {
     gc_collect_cycles();
+    if ($warn_after) {
+        after_request();
+    }
 }
