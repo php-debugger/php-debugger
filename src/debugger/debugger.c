@@ -1026,11 +1026,13 @@ static xdebug_lines_list *get_file_function_line_list(zend_string *filename)
 	xdebug_lines_list *lines_list;
 
 	if (xdebug_hash_find(XG_DBG(breakable_lines_map), ZSTR_VAL(filename), ZSTR_LEN(filename), (void *) &lines_list)) {
+		lines_list->known = lines_list->count;
 		return lines_list;
 	}
 
 	lines_list = xdmalloc(sizeof(xdebug_lines_list));
 	lines_list->count = 0;
+	lines_list->known = 0;
 	lines_list->size  = 0;
 	lines_list->functions = NULL;
 
@@ -1039,7 +1041,21 @@ static xdebug_lines_list *get_file_function_line_list(zend_string *filename)
 	return lines_list;
 }
 
-static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_array *opa)
+/* Whether an earlier compilation of the file already added this line range. */
+static bool is_known_line_range(xdebug_lines_list *lines_list, zend_op_array *opa)
+{
+	size_t i;
+
+	for (i = 0; i < lines_list->known; i++) {
+		if (lines_list->functions[i]->line_start == opa->line_start && lines_list->functions[i]->line_end == opa->line_end) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void add_line_range(xdebug_lines_list *lines_list, zend_op_array *opa)
 {
 	xdebug_function_lines_map_item *map_item = xdmalloc(sizeof(xdebug_function_lines_map_item));
 
@@ -1054,6 +1070,17 @@ static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_ar
 	}
 	lines_list->functions[lines_list->count] = map_item;
 	lines_list->count++;
+}
+
+static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_array *opa)
+{
+	/* A file that is included again is compiled again. Adding its ranges each
+	 * time would make the list grow for as long as the process runs, which in a
+	 * FrankenPHP worker is many requests. Breakpoints resolve against the first
+	 * of several equal ranges, so the later ones would not be used anyway. */
+	if (!is_known_line_range(lines_list, opa)) {
+		add_line_range(lines_list, opa);
+	}
 
 	if (opa->num_dynamic_func_defs) {
 		uint32_t i;
