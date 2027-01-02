@@ -645,7 +645,9 @@ static void xdebug_log_connection_failure(xdebug_str *connection_attempts)
 	}
 }
 
-static void xdebug_init_debugger(void)
+/* With 'rebuild_stack', the stack is rebuilt from the running calls once there is
+ * a connection, and before the IDE can ask for it. */
+static void xdebug_init_debugger(bool rebuild_stack)
 {
 	xdebug_str *connection_attempts = xdebug_str_new();
 	bool        used_early_attempt = false;
@@ -688,6 +690,10 @@ static void xdebug_init_debugger(void)
 		xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Connected to debugging client: %s.", connection_attempts->d);
 		xdebug_mark_debug_connection_pending();
 		xdebug_debugger_detect_program_name();
+
+		if (rebuild_stack) {
+			xdebug_rebuild_stack();
+		}
 
 		if (!XG_DBG(context).handler->remote_init(&(XG_DBG(context)), XDEBUG_REQ)) {
 			/* The request could not be started, close the socket to prevent fd leak */
@@ -764,7 +770,7 @@ void xdebug_abort_debugger(void)
 void xdebug_restart_debugger(void)
 {
 	xdebug_abort_debugger();
-	xdebug_init_debugger();
+	xdebug_init_debugger(false);
 }
 
 void xdebug_mark_debug_connection_active(void)
@@ -835,7 +841,7 @@ void xdebug_debug_init_if_requested_on_connect_to_client(void)
 	}
 
 	if (!xdebug_is_debug_connection_active()) {
-		xdebug_init_debugger();
+		xdebug_init_debugger(false);
 	}
 }
 
@@ -854,10 +860,7 @@ void xdebug_debug_init_if_requested_on_error(void)
 	if (!xdebug_is_debug_connection_active()) {
 		/* Calls are not recorded while the observer is off, which it is for
 		 * code that a FrankenPHP worker runs between two requests */
-		if (!XG_BASE(observer_active)) {
-			xdebug_rebuild_stack();
-		}
-		xdebug_init_debugger();
+		xdebug_init_debugger(!XG_BASE(observer_active));
 	}
 }
 
@@ -868,7 +871,7 @@ void xdebug_debug_init_if_requested_on_xdebug_break(void)
 	}
 
 	if (xdebug_lib_start_if_mode_is_trigger()) {
-		xdebug_init_debugger();
+		xdebug_init_debugger(false);
 	}
 }
 
@@ -1068,7 +1071,7 @@ void xdebug_debug_init_if_requested_at_startup(void)
 			if (found_trigger_value) {
 				xdebug_update_ide_key(found_trigger_value);
 			}
-			xdebug_init_debugger();
+			xdebug_init_debugger(false);
 		}
 
 		if (found_trigger_value) {

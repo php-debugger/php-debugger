@@ -369,6 +369,7 @@ static void xdebug_init_base_globals(xdebug_base_globals_t *xg)
 	xg->early_connection = false;
 	xg->opcache_disabled_for_request = false;
 	xg->stack_needs_sync     = false;
+	xg->stack_sync_paused    = false;
 
 	xg->php_version_compile_time = PHP_VERSION;
 	xg->php_version_run_time     = zend_get_module_version("standard");

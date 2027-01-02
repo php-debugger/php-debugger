@@ -437,14 +437,41 @@ static function_stack_entry *add_stack_frame_for_running_call(zend_execute_data 
 	return fse;
 }
 
-static void add_stack_frame_recursively(zend_execute_data *execute_data)
+/*
+ * Adds the frames for the 'count' innermost running calls, outermost first.
+ *
+ * This does not recurse, as it also runs when PHP has just reported that the C
+ * stack is almost used up, with tens of thousands of calls running.
+ */
+static void add_stack_frames_for_running_calls(zend_execute_data *execute_data, size_t count, bool check_line_breakpoints)
 {
-	if (execute_data->prev_execute_data) {
-		add_stack_frame_recursively(execute_data->prev_execute_data);
+	zend_execute_data **calls;
+	size_t              i;
+
+	if (count == 0) {
+		return;
 	}
-	if (execute_data->func) {
-		add_stack_frame_for_running_call(execute_data);
+
+	calls = xdmalloc(count * sizeof(zend_execute_data *));
+
+	for (i = count; i > 0; execute_data = execute_data->prev_execute_data) {
+		if (execute_data->func) {
+			calls[--i] = execute_data;
+		}
 	}
+
+	for (i = 0; i < count; i++) {
+		function_stack_entry *fse = add_stack_frame_for_running_call(calls[i]);
+
+		if (check_line_breakpoints && fse->user_defined == XDEBUG_USER_DEFINED) {
+			/* The check on function entry did not run for this call. This only
+			 * makes each statement look at the breakpoints, which are still
+			 * compared by file and line. */
+			fse->has_line_breakpoints = true;
+		}
+	}
+
+	xdfree(calls);
 }
 
 /*
@@ -463,11 +490,17 @@ static void add_stack_frame_recursively(zend_execute_data *execute_data)
  */
 void xdebug_rebuild_stack(void)
 {
+	zend_execute_data *call;
+	size_t             count = 0;
+
 	xdebug_vector_empty(XG_BASE(stack));
 
-	if (EG(current_execute_data)) {
-		add_stack_frame_recursively(EG(current_execute_data));
+	for (call = EG(current_execute_data); call; call = call->prev_execute_data) {
+		if (call->func) {
+			count++;
+		}
 	}
+	add_stack_frames_for_running_calls(EG(current_execute_data), count, false);
 
 	XG_BASE(stack_needs_sync) = !xdebug_frankenphp_in_use();
 }
@@ -502,47 +535,15 @@ static bool drop_frames_above_call(zend_execute_data *execute_data)
 	return true;
 }
 
-static void sync_stack_recursively(zend_execute_data *execute_data)
+/* The stack of a fiber starts with a frame for the fiber itself, and does not
+ * include the code that resumed it */
+static bool is_first_call_of_fiber(zend_execute_data *execute_data)
 {
-	function_stack_entry *fse;
+	function_stack_entry *fse = XDEBUG_VECTOR_HEAD(XG_BASE(stack));
 
-	/* None of the recorded calls is still running */
-	if (!execute_data) {
-		xdebug_vector_empty(XG_BASE(stack));
-		return;
-	}
-
-	if (!execute_data->func) {
-		sync_stack_recursively(execute_data->prev_execute_data);
-		return;
-	}
-
-	if (drop_frames_above_call(execute_data)) {
-		return;
-	}
-
-	/* The stack of a fiber starts with a frame for the fiber itself, and does
-	 * not include the code that resumed it */
-	if (EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom) {
-		fse = XDEBUG_VECTOR_HEAD(XG_BASE(stack));
-
-		if (fse && fse->function.type == XFUNC_FIBER) {
-			while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > 1) {
-				xdebug_vector_pop(XG_BASE(stack));
-			}
-			return;
-		}
-	}
-
-	sync_stack_recursively(execute_data->prev_execute_data);
-
-	fse = add_stack_frame_for_running_call(execute_data);
-	if (fse->user_defined == XDEBUG_USER_DEFINED) {
-		/* The check on function entry did not run for this call. This only
-		 * makes each statement look at the breakpoints, which are still
-		 * compared by file and line. */
-		fse->has_line_breakpoints = true;
-	}
+	return
+		EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom &&
+		fse && fse->function.type == XFUNC_FIBER;
 }
 
 /*
@@ -555,13 +556,39 @@ static void sync_stack_recursively(zend_execute_data *execute_data)
  */
 void xdebug_sync_stack(zend_execute_data *execute_data)
 {
-	/* Code evaluated for the IDE runs on top of the stack that the IDE is
-	 * looking at, which has to be there unchanged afterwards */
-	if (!XG_BASE(stack) || !XG_BASE(observer_active) || !XG_DBG(breakpoints_allowed)) {
+	zend_execute_data *call;
+	size_t             missing = 0;
+
+	/* Code that runs for the IDE, to evaluate something or to show a variable,
+	 * runs on top of the stack that the IDE is looking at, which has to be
+	 * there unchanged afterwards */
+	if (!XG_BASE(stack) || !XG_BASE(observer_active) || !XG_DBG(breakpoints_allowed) || XG_BASE(stack_sync_paused)) {
 		return;
 	}
 
-	sync_stack_recursively(execute_data);
+	/* Find the innermost call that has a frame */
+	for (call = execute_data; call; call = call->prev_execute_data) {
+		if (!call->func) {
+			continue;
+		}
+		if (drop_frames_above_call(call)) {
+			break;
+		}
+		if (is_first_call_of_fiber(call)) {
+			while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > 1) {
+				xdebug_vector_pop(XG_BASE(stack));
+			}
+			break;
+		}
+		missing++;
+	}
+
+	/* None of the recorded calls is still running */
+	if (!call) {
+		xdebug_vector_empty(XG_BASE(stack));
+	}
+
+	add_stack_frames_for_running_calls(execute_data, missing, true);
 }
 
 /** Function interceptors and dispatchers to modules ***********************/
@@ -1091,6 +1118,7 @@ void xdebug_base_rinit(void)
 	XG_BASE(statement_handler_enabled) = true;
 	XG_BASE(observer_active) = true;
 	XG_BASE(stack_needs_sync) = false;
+	XG_BASE(stack_sync_paused) = false;
 	XG_BASE(opcache_disabled_for_request) = false;
 
 	{

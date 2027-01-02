@@ -166,6 +166,24 @@ static const char *error_message_from_code(int code)
 	return NULL;
 }
 
+/* Showing a variable can call methods, such as __debugInfo() and property hooks.
+ * They must not change the stack that the IDE is looking at, also not when the
+ * observer does not report their calls. A fatal error in one of them skips the
+ * rest of 'code', so the flag is then reset as well. */
+#define WITH_STACK_SYNC_PAUSED(code) \
+	do { \
+		zend_bool original_stack_sync_paused = XG_BASE(stack_sync_paused); \
+		\
+		XG_BASE(stack_sync_paused) = true; \
+		zend_try { \
+			code; \
+		} zend_catch { \
+			XG_BASE(stack_sync_paused) = original_stack_sync_paused; \
+			zend_bailout(); \
+		} zend_end_try(); \
+		XG_BASE(stack_sync_paused) = original_stack_sync_paused; \
+	} while (0)
+
 #define XDEBUG_STR_SWITCH_DECL       char *__switch_variable
 #define XDEBUG_STR_SWITCH(s)         __switch_variable = (s);
 #define XDEBUG_STR_CASE(s)           if (strcmp(__switch_variable, s) == 0) {
@@ -2396,7 +2414,7 @@ static int xdebug_dbgp_parse_option(xdebug_con *context, char* line, int flags, 
 				||
 				(XG_DBG(status) == DBGP_STATUS_STOPPING && command->flags & XDEBUG_DBGP_POST_MORTEM))
 			{
-				command->handler((xdebug_xml_node**) &retval, context, args);
+				WITH_STACK_SYNC_PAUSED(command->handler((xdebug_xml_node**) &retval, context, args));
 				ret = command->cont;
 			} else {
 				error = xdebug_xml_node_init("error");
@@ -2906,11 +2924,12 @@ int xdebug_dbgp_breakpoint(xdebug_con *context, xdebug_vector *stack, xdebug_str
 	xdebug_xml_add_child(response, message_container);
 
 	if (XG_DBG(context).breakpoint_include_return_value && return_value) {
-		xdebug_xml_node *return_value_container, *tmp_node;
+		xdebug_xml_node *return_value_container;
+		xdebug_xml_node *volatile tmp_node = NULL;
 		xdebug_var_export_options *options = (xdebug_var_export_options*) context->options;
 
 		return_value_container = xdebug_xml_node_init("xdebug:return_value");
-		tmp_node = xdebug_get_zval_value_xml_node(NULL, return_value, options);
+		WITH_STACK_SYNC_PAUSED(tmp_node = xdebug_get_zval_value_xml_node(NULL, return_value, options));
 
 		xdebug_xml_add_child(return_value_container, tmp_node);
 
