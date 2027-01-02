@@ -2757,6 +2757,15 @@ int xdebug_dbgp_deinit(xdebug_con *context)
 		xdebug_llist_destroy(context->line_breakpoints, NULL);
 		xdebug_hash_destroy(context->breakpoint_list);
 		xdfree(context->buffer);
+
+		/* 'detach' gets here from within the command loop, which still checks
+		 * whether there are any breakpoints left */
+		context->options = NULL;
+		context->function_breakpoints = NULL;
+		context->exception_breakpoints = NULL;
+		context->eval_id_lookup = NULL;
+		context->line_breakpoints = NULL;
+		context->breakpoint_list = NULL;
 		context->buffer = NULL;
 	}
 
