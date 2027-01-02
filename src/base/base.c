@@ -787,6 +787,13 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 		EX(opline) = EX(func)->op_array.opcodes;
 	}
 
+	/* An empty stack means below that this is the first call of the request. But
+	 * xdebug_rebuild_stack() also drops the frames of the main program when it
+	 * runs in a fiber, so these have to be added again first. */
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && XDEBUG_VECTOR_COUNT(XG_BASE(stack)) == 0) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
+	}
+
 	if (XG_BASE(in_execution) && XDEBUG_VECTOR_COUNT(XG_BASE(stack)) == 0 && ((EG(flags) & EG_FLAGS_IN_SHUTDOWN) == 0)) {
 		xdebug_debugger_set_program_name(op_array->filename);
 		xdebug_debug_init_if_requested_at_startup();
@@ -800,6 +807,8 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 		}
 	}
 
+	/* Also after the above, as a session that starts there adds a frame for
+	 * this call */
 	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
 		xdebug_sync_stack(execute_data->prev_execute_data);
 	}
