@@ -1018,7 +1018,8 @@ void xdebug_lib_register_compiled_variables(function_stack_entry *fse)
 		return;
 	}
 
-	if (!fse->op_array->vars) {
+	/* The frame for a fiber itself has no code */
+	if (!fse->op_array || !fse->op_array->vars) {
 		return;
 	}
 

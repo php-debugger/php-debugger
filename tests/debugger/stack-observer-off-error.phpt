@@ -63,7 +63,7 @@ function show($ide, string $command)
 	preg_match_all('@ where="([^"]+)".* lineno="(\d+)"@U', command($ide, 'stack_get'), $frames, PREG_SET_ORDER);
 	preg_match_all('@<property name="([^"]+)"@', command($ide, 'context_get'), $variables);
 	echo str_pad($command ?: 'error', 10),
-		implode(' < ', array_map(fn($frame) => "$frame[1]:$frame[2]", $frames)),
+		preg_replace('@\{fiber:\w+\}@', '{fiber}', implode(' < ', array_map(fn($frame) => "$frame[1]:$frame[2]", $frames))),
 		' [', implode(' ', $variables[1]), "]\n";
 }
 
@@ -86,6 +86,48 @@ function fail()
 }
 $main = fail();
 $main = helper($main);
+echo "ran";
+CODE);
+
+/* g() has returned when the second warning is raised, in the same statement */
+file_put_contents("$dir/again.php", <<<'CODE'
+<?php
+function g($inG)
+{
+	return $inG;
+}
+function second()
+{
+	$inSecond = g(0);
+	echo $undefined1;
+	$inSecond = g(1) + $undefined2;
+	return $inSecond;
+}
+second();
+echo "ran";
+CODE);
+/* starter() has returned when other() resumes the fiber */
+file_put_contents("$dir/fiber.php", <<<'CODE'
+<?php
+function work()
+{
+	$inWork = 1;
+	echo $undefined;
+	$inWork = Fiber::suspend();
+	return $inWork;
+}
+function starter($fiber)
+{
+	$fiber->start();
+}
+function other($fiber)
+{
+	$inOther = 1;
+	$fiber->resume($inOther);
+}
+$fiber = new Fiber('work');
+starter($fiber);
+other($fiber);
 echo "ran";
 CODE);
 
@@ -129,12 +171,45 @@ foreach ([
 	fclose($ide);
 	echo body($conn), "\n";
 }
+
+$conn = request($httpPort, '/again.php');
+foreach (['detach', 'run'] as $command) {
+	$ide = stream_socket_accept($listener, 10);
+	stream_set_timeout($ide, 10);
+	read($ide);
+	echo "\n";
+	show($ide, '');
+	show($ide, $command);
+	fclose($ide);
+}
+echo body($conn), "\n";
+
+$conn = request($httpPort, '/fiber.php');
+$ide = stream_socket_accept($listener, 10);
+stream_set_timeout($ide, 10);
+read($ide);
+echo "\n";
+show($ide, '');
+foreach ([15, 7] as $line) {
+	command($ide, "breakpoint_set -t line -n $line -f file://$dir/fiber.php");
+}
+show($ide, 'run');
+show($ide, 'run');
+/* The fiber itself has no variables, and there is nothing below it */
+foreach ([1, 2] as $depth) {
+	echo "depth $depth   ", preg_match('@<error code="(\d+)"@', command($ide, "context_get -d $depth"), $error) ? "error $error[1]" : 'empty', "\n";
+}
+show($ide, 'run');
+fclose($ide);
+echo body($conn), "\n";
 fclose($listener);
 
 proc_terminate($server);
 proc_close($server);
 unlink("$dir/clean.php");
 unlink("$dir/error.php");
+unlink("$dir/again.php");
+unlink("$dir/fiber.php");
 rmdir($dir);
 ?>
 --EXPECT--
@@ -156,5 +231,20 @@ step_over fail:10 < {main}:14 [$inFail]
 step_over fail:12 < {main}:14 [$inFail]
 step_over {main}:15 [$main]
 step_over {main}:16 [$main]
+run       stopping
+ran
+
+error     second:9 < {main}:13 [$inSecond $undefined1 $undefined2]
+detach    stopping
+
+error     second:10 < {main}:13 [$inSecond $undefined1 $undefined2]
+run       stopping
+ran
+
+error     work:5 < {fiber}:11 [$inWork $undefined]
+run       other:15 < {main}:20 [$fiber $inOther]
+run       work:7 < {fiber}:11 [$inWork $undefined]
+depth 1   empty
+depth 2   error 301
 run       stopping
 ran

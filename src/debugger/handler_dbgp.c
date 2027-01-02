@@ -2348,7 +2348,7 @@ DBGP_FUNC(xcmd_get_executable_lines)
 	}
 
 	lines = xdebug_xml_node_init("xdebug:lines");
-	for (i = 0; i < fse->op_array->last; i++ ) {
+	for (i = 0; fse->op_array && i < fse->op_array->last; i++ ) { /* the frame for a fiber itself has no code */
 		if (fse->op_array->opcodes[i].opcode == ZEND_EXT_STMT ) {
 			line = xdebug_xml_node_init("xdebug:line");
 			xdebug_xml_add_attribute_ex(line, "lineno", xdebug_sprintf("%lu", fse->op_array->opcodes[i].lineno), 0, 1);

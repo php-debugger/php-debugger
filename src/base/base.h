@@ -36,4 +36,5 @@ void xdebug_print_info(void);
 
 void xdebug_rebuild_stack(void);
 void xdebug_sync_stack(zend_execute_data *execute_data);
+void xdebug_sync_stack_at_statement(zend_execute_data *execute_data);
 #endif // __XDEBUG_BASE_H__

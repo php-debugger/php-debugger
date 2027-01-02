@@ -785,7 +785,7 @@ ZEND_DLEXPORT void xdebug_statement_call(zend_execute_data *frame)
 	}
 
 	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
-		xdebug_sync_stack(frame);
+		xdebug_sync_stack_at_statement(frame);
 	}
 
 	op_array = &frame->func->op_array;

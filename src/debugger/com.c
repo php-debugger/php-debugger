@@ -646,7 +646,8 @@ static void xdebug_log_connection_failure(xdebug_str *connection_attempts)
 }
 
 /* With 'rebuild_stack', the stack is rebuilt from the running calls once there is
- * a connection, and before the IDE can ask for it. */
+ * a connection, and before the IDE can ask for it. Without it, the stack is
+ * still compared with the running calls if it might be out of step with them. */
 static void xdebug_init_debugger(bool rebuild_stack)
 {
 	xdebug_str *connection_attempts = xdebug_str_new();
@@ -693,6 +694,10 @@ static void xdebug_init_debugger(bool rebuild_stack)
 
 		if (rebuild_stack) {
 			xdebug_rebuild_stack();
+		} else if (XG_BASE(stack_needs_sync) && EG(current_execute_data)) {
+			/* An earlier session in this request left the observer on, but
+			 * the engine does not report every call to it */
+			xdebug_sync_stack(EG(current_execute_data));
 		}
 
 		if (!XG_DBG(context).handler->remote_init(&(XG_DBG(context)), XDEBUG_REQ)) {

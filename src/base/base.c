@@ -427,12 +427,37 @@ static void link_frame_to_call(function_stack_entry *fse, zend_execute_data *exe
 	}
 }
 
+static const zend_op *find_first_statement(const zend_op_array *op_array)
+{
+	uint32_t i;
+
+	for (i = 0; i < op_array->last; i++) {
+		if (op_array->opcodes[i].opcode == ZEND_EXT_STMT) {
+			return &op_array->opcodes[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* While an exception is handled, the opline is not one of the function's own.
+ * That counts as being past the first statement. */
+static bool is_past_first_statement(const zend_op *first_statement, zend_execute_data *execute_data)
+{
+	return execute_data->opline < execute_data->func->op_array.opcodes || execute_data->opline > first_statement;
+}
+
 static function_stack_entry *add_stack_frame_for_running_call(zend_execute_data *execute_data)
 {
 	int                   type = ZEND_USER_CODE(execute_data->func->type) ? XDEBUG_USER_DEFINED : XDEBUG_BUILT_IN;
 	function_stack_entry *fse = xdebug_add_stack_frame(execute_data, &(execute_data->func->op_array), type);
 
 	link_frame_to_call(fse, execute_data);
+
+	if (type == XDEBUG_USER_DEFINED) {
+		fse->first_statement = find_first_statement(&(execute_data->func->op_array));
+		fse->first_statement_done = fse->first_statement && is_past_first_statement(fse->first_statement, execute_data);
+	}
 
 	return fse;
 }
@@ -474,6 +499,41 @@ static void add_stack_frames_for_running_calls(zend_execute_data *execute_data, 
 	xdfree(calls);
 }
 
+static void add_fiber_main(zend_string *fiber_key);
+static zend_string *create_key_for_fiber(zend_fiber_context *fiber);
+
+static void truncate_stack(xdebug_vector *stack, size_t count)
+{
+	while (XDEBUG_VECTOR_COUNT(stack) > count) {
+		xdebug_vector_pop(stack);
+	}
+}
+
+/* The stack of a fiber starts with a frame for the fiber itself */
+static bool has_frame_for_fiber(xdebug_vector *stack)
+{
+	function_stack_entry *fse = XDEBUG_VECTOR_HEAD(stack);
+
+	return fse && fse->function.type == XFUNC_FIBER;
+}
+
+/* The engine links the first call of a fiber to the code that resumed it, which
+ * changes with every resume, and is not part of the fiber's stack. The frame for
+ * the fiber itself takes the place of this call. */
+static bool is_bottom_of_fiber(zend_execute_data *execute_data)
+{
+	return EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom;
+}
+
+static void drop_frames_of_other_stack(void *ignored, xdebug_hash_element *element)
+{
+	struct xdebug_fiber_entry *entry = (struct xdebug_fiber_entry *) element->ptr;
+
+	if (entry->stack != XG_BASE(stack)) {
+		truncate_stack(entry->stack, has_frame_for_fiber(entry->stack) ? 1 : 0);
+	}
+}
+
 /*
  * This function rebuilds the stack when the debugger is activated after
  * being previously deactivated. This rebuild deliberately does not fire entry side-effects,
@@ -487,15 +547,29 @@ static void add_stack_frames_for_running_calls(zend_execute_data *execute_data, 
  * engine never reports their calls, so from here on the stack has to be
  * compared with what is running, see xdebug_sync_stack(). FrankenPHP does not
  * need this, as no function is declined there.
+ *
+ * The stacks of the main program and of the fibers that are not running now
+ * are out of date for the same reason. Their frames are dropped, so that
+ * xdebug_sync_stack() adds them again once that code continues.
  */
 void xdebug_rebuild_stack(void)
 {
 	zend_execute_data *call;
 	size_t             count = 0;
 
-	xdebug_vector_empty(XG_BASE(stack));
+	if (!EG(active_fiber)) {
+		xdebug_vector_empty(XG_BASE(stack));
+	} else if (has_frame_for_fiber(XG_BASE(stack))) {
+		truncate_stack(XG_BASE(stack), 1);
+	} else {
+		zend_string *fiber_key = create_key_for_fiber(EG(current_fiber_context));
 
-	for (call = EG(current_execute_data); call; call = call->prev_execute_data) {
+		xdebug_vector_empty(XG_BASE(stack));
+		add_fiber_main(fiber_key);
+		zend_string_release(fiber_key);
+	}
+
+	for (call = EG(current_execute_data); call && !is_bottom_of_fiber(call); call = call->prev_execute_data) {
 		if (call->func) {
 			count++;
 		}
@@ -503,6 +577,27 @@ void xdebug_rebuild_stack(void)
 	add_stack_frames_for_running_calls(EG(current_execute_data), count, false);
 
 	XG_BASE(stack_needs_sync) = !xdebug_frankenphp_in_use();
+	if (XG_BASE(stack_needs_sync)) {
+		xdebug_hash_apply(XG_BASE(fiber_stacks), NULL, drop_frames_of_other_stack);
+	}
+}
+
+/*
+ * An internal function, such as array_map(), can call the same function many
+ * times, and nothing that the engine links a call to tells these calls apart.
+ * The same goes for destructors that one statement runs. But each call starts
+ * at the beginning, so a call that has not got past its first statement is not
+ * the one that did so before.
+ *
+ * The one thing that looks the same is a 'goto' back to a label at the very
+ * start of the function. Its frame is then replaced, which only means that a
+ * 'step_out' stops there.
+ */
+static bool is_later_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	return
+		fse->first_statement && fse->first_statement_done &&
+		!is_past_first_statement(fse->first_statement, execute_data);
 }
 
 static bool frame_is_for_call(function_stack_entry *fse, zend_execute_data *execute_data)
@@ -511,14 +606,16 @@ static bool frame_is_for_call(function_stack_entry *fse, zend_execute_data *exec
 		fse->op_array == &(execute_data->func->op_array) &&
 		fse->execute_data == execute_data->prev_execute_data &&
 		/* Tells two calls in the same statement apart */
-		fse->call_opline == find_call_opline(execute_data);
+		fse->call_opline == find_call_opline(execute_data) &&
+		!is_later_call(fse, execute_data);
 }
 
 /* Removes the frames above the one for this call, which are for calls that have
  * returned. Changes nothing, and returns false, if this call has no frame. */
 static bool drop_frames_above_call(zend_execute_data *execute_data)
 {
-	size_t count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
+	size_t                count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
+	function_stack_entry *fse;
 
 	while (count > 0 && !frame_is_for_call(xdebug_vector_element_get(XG_BASE(stack), count - 1), execute_data)) {
 		count--;
@@ -528,22 +625,14 @@ static bool drop_frames_above_call(zend_execute_data *execute_data)
 		return false;
 	}
 
-	while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > count) {
-		xdebug_vector_pop(XG_BASE(stack));
+	truncate_stack(XG_BASE(stack), count);
+
+	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
+	if (fse->first_statement && is_past_first_statement(fse->first_statement, execute_data)) {
+		fse->first_statement_done = true;
 	}
 
 	return true;
-}
-
-/* The stack of a fiber starts with a frame for the fiber itself, and does not
- * include the code that resumed it */
-static bool is_first_call_of_fiber(zend_execute_data *execute_data)
-{
-	function_stack_entry *fse = XDEBUG_VECTOR_HEAD(XG_BASE(stack));
-
-	return
-		EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom &&
-		fse && fse->function.type == XFUNC_FIBER;
 }
 
 /*
@@ -574,10 +663,8 @@ void xdebug_sync_stack(zend_execute_data *execute_data)
 		if (drop_frames_above_call(call)) {
 			break;
 		}
-		if (is_first_call_of_fiber(call)) {
-			while (XDEBUG_VECTOR_COUNT(XG_BASE(stack)) > 1) {
-				xdebug_vector_pop(XG_BASE(stack));
-			}
+		if (is_bottom_of_fiber(call) && has_frame_for_fiber(XG_BASE(stack))) {
+			truncate_stack(XG_BASE(stack), 1);
 			break;
 		}
 		missing++;
@@ -589,6 +676,19 @@ void xdebug_sync_stack(zend_execute_data *execute_data)
 	}
 
 	add_stack_frames_for_running_calls(execute_data, missing, true);
+}
+
+/* For the statement handler, which runs once for each statement of a call */
+void xdebug_sync_stack_at_statement(zend_execute_data *execute_data)
+{
+	function_stack_entry *fse;
+
+	xdebug_sync_stack(execute_data);
+
+	fse = XG_BASE(stack) ? XDEBUG_VECTOR_TAIL(XG_BASE(stack)) : NULL;
+	if (fse && frame_is_for_call(fse, execute_data)) {
+		fse->first_statement_done = true;
+	}
 }
 
 /** Function interceptors and dispatchers to modules ***********************/
@@ -983,7 +1083,7 @@ static zend_string *create_key_for_fiber(zend_fiber_context *fiber)
 	return zend_strpprintf(0, "{fiber:%0" PRIXPTR "}", ((uintptr_t) fiber));
 }
 
-static void add_fiber_main(zend_string *fiber_key, zend_fiber_context *fiber)
+static void add_fiber_main(zend_string *fiber_key)
 {
 	function_stack_entry *tmp = (function_stack_entry*) xdebug_vector_push(XG_BASE(stack));
 
@@ -1051,7 +1151,7 @@ static void xdebug_fiber_switch_observer(zend_fiber_context *from, zend_fiber_co
 	XG_BASE(stack) = current_stack;
 
 	if (to->status == ZEND_FIBER_STATUS_INIT) {
-		add_fiber_main(to_key, to);
+		add_fiber_main(to_key);
 	}
 
 	zend_string_release(to_key);
