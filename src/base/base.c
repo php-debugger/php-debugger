@@ -610,12 +610,24 @@ static bool frame_is_for_call(function_stack_entry *fse, zend_execute_data *exec
 		!is_later_call(fse, execute_data);
 }
 
+/* Keeps the outermost 'count' frames, of which the last one is for this call */
+static void keep_frames_up_to_call(size_t count, zend_execute_data *execute_data)
+{
+	function_stack_entry *fse;
+
+	truncate_stack(XG_BASE(stack), count);
+
+	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
+	if (fse->first_statement && is_past_first_statement(fse->first_statement, execute_data)) {
+		fse->first_statement_done = true;
+	}
+}
+
 /* Removes the frames above the one for this call, which are for calls that have
  * returned. Changes nothing, and returns false, if this call has no frame. */
 static bool drop_frames_above_call(zend_execute_data *execute_data)
 {
-	size_t                count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
-	function_stack_entry *fse;
+	size_t count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
 
 	while (count > 0 && !frame_is_for_call(xdebug_vector_element_get(XG_BASE(stack), count - 1), execute_data)) {
 		count--;
@@ -625,14 +637,55 @@ static bool drop_frames_above_call(zend_execute_data *execute_data)
 		return false;
 	}
 
-	truncate_stack(XG_BASE(stack), count);
-
-	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
-	if (fse->first_statement && is_past_first_statement(fse->first_statement, execute_data)) {
-		fse->first_statement_done = true;
-	}
+	keep_frames_up_to_call(count, execute_data);
 
 	return true;
+}
+
+#define NEAREST_CALLS 8
+
+/*
+ * Does the same as drop_frames_above_call(), for the innermost one of the
+ * nearest calls that has a frame. Returns false if none of them has one.
+ * 'missing' is set to the number of calls that were found to have no frame.
+ *
+ * There are rarely more than a few calls without a frame, as each statement
+ * adds them. Looking for all of these at once, from the top of the stack, only
+ * passes frames that are then dropped. Looking for one call at a time would
+ * go through the whole stack for each new call, which takes far too long in a
+ * deep recursion.
+ */
+static bool drop_frames_above_nearest_calls(zend_execute_data *execute_data, size_t *missing)
+{
+	zend_execute_data *calls[NEAREST_CALLS];
+	zend_execute_data *call;
+	size_t             call_count = 0;
+	size_t             count;
+	size_t             i;
+
+	for (call = execute_data; call && call_count < NEAREST_CALLS; call = call->prev_execute_data) {
+		if (call->func) {
+			calls[call_count++] = call;
+		}
+		if (is_bottom_of_fiber(call)) {
+			break;
+		}
+	}
+
+	for (count = XDEBUG_VECTOR_COUNT(XG_BASE(stack)); count > 0; count--) {
+		function_stack_entry *fse = xdebug_vector_element_get(XG_BASE(stack), count - 1);
+
+		for (i = 0; i < call_count; i++) {
+			if (frame_is_for_call(fse, calls[i])) {
+				keep_frames_up_to_call(count, calls[i]);
+				*missing = i;
+				return true;
+			}
+		}
+	}
+
+	*missing = call_count;
+	return false;
 }
 
 /*
@@ -646,6 +699,7 @@ static bool drop_frames_above_call(zend_execute_data *execute_data)
 void xdebug_sync_stack(zend_execute_data *execute_data)
 {
 	zend_execute_data *call;
+	size_t             nearest_missing;
 	size_t             missing = 0;
 
 	/* Code that runs for the IDE, to evaluate something or to show a variable,
@@ -655,12 +709,17 @@ void xdebug_sync_stack(zend_execute_data *execute_data)
 		return;
 	}
 
-	/* Find the innermost call that has a frame */
+	if (drop_frames_above_nearest_calls(execute_data, &nearest_missing)) {
+		add_stack_frames_for_running_calls(execute_data, nearest_missing, true);
+		return;
+	}
+
+	/* Find the innermost call that has a frame, among the ones further out */
 	for (call = execute_data; call; call = call->prev_execute_data) {
 		if (!call->func) {
 			continue;
 		}
-		if (drop_frames_above_call(call)) {
+		if (missing >= nearest_missing && drop_frames_above_call(call)) {
 			break;
 		}
 		if (is_bottom_of_fiber(call) && has_frame_for_fiber(XG_BASE(stack))) {
