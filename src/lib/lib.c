@@ -504,6 +504,8 @@ zval *xdebug_lib_find_in_track_vars_deref(int kind, const char *name, size_t nam
 	return zend_hash_str_find_deref(Z_ARR(PG(http_globals)[kind]), name, name_len);
 }
 
+/* Values that are not strings, such as the array from '?XDEBUG_TRIGGER[]=', are
+ * ignored: they can not be returned as a string. */
 const char *xdebug_lib_find_in_globals(const char *element, const char **found_in_global)
 {
 	zval *trigger_val = NULL;
@@ -512,35 +514,35 @@ const char *xdebug_lib_find_in_globals(const char *element, const char **found_i
 
 	/* Elements in Superglobal Symbols */
 	st = zend_hash_str_find_deref(&EG(symbol_table), "_GET", strlen("_GET"));
-	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL) {
+	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "GET";
 		return Z_STRVAL_P(trigger_val);
 	}
 
 	st = zend_hash_str_find_deref(&EG(symbol_table), "_POST", strlen("_POST"));
-	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL) {
+	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "POST";
 		return Z_STRVAL_P(trigger_val);
 	}
 
 	st = zend_hash_str_find_deref(&EG(symbol_table), "_COOKIE", strlen("_COOKIE"));
-	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL) {
+	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "COOKIE";
 		return Z_STRVAL_P(trigger_val);
 	}
 
 	/* Actual Superglobals */
-	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_GET, element, strlen(element))) != NULL) {
+	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_GET, element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "GET";
 		return Z_STRVAL_P(trigger_val);
 	}
 
-	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_POST, element, strlen(element))) != NULL) {
+	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_POST, element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "POST";
 		return Z_STRVAL_P(trigger_val);
 	}
 
-	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_COOKIE, element, strlen(element))) != NULL) {
+	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_COOKIE, element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "COOKIE";
 		return Z_STRVAL_P(trigger_val);
 	}
@@ -552,12 +554,12 @@ const char *xdebug_lib_find_in_globals(const char *element, const char **found_i
 	}
 
 	st = zend_hash_str_find_deref(&EG(symbol_table), "_ENV", strlen("_ENV"));
-	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL) {
+	if (st && Z_TYPE_P(st) == IS_ARRAY && (trigger_val = zend_hash_str_find_deref(Z_ARRVAL_P(st), element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "ENV";
 		return Z_STRVAL_P(trigger_val);
 	}
 
-	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_ENV, element, strlen(element))) != NULL) {
+	if ((trigger_val = xdebug_lib_find_in_track_vars_deref(TRACK_VARS_ENV, element, strlen(element))) != NULL && Z_TYPE_P(trigger_val) == IS_STRING) {
 		*found_in_global = "ENV";
 		return Z_STRVAL_P(trigger_val);
 	}
@@ -1016,7 +1018,8 @@ void xdebug_lib_register_compiled_variables(function_stack_entry *fse)
 		return;
 	}
 
-	if (!fse->op_array->vars) {
+	/* The frame for a fiber itself has no code */
+	if (!fse->op_array || !fse->op_array->vars) {
 		return;
 	}
 

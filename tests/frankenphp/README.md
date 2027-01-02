@@ -16,8 +16,24 @@ request stops every later request from breaking. It also checks that the
 reported stack includes the calling function, and repeats the trigger on a
 fresh worker as a control.
 
+It then checks that worker requests follow the same activation rules as normal
+requests: GET, POST and cookie triggers, `xdebug.trigger_value`,
+`xdebug.start_with_request`, `XDEBUG_IGNORE`, `XDEBUG_SESSION_START` and
+`XDEBUG_SESSION_STOP`, that array-valued triggers are ignored, and that a request
+makes a single connection attempt when no IDE is listening. With on-demand
+debugging enabled, it checks that a connection opened by the last call of a
+request is not reopened for the next one, that a session started by an error has
+the full stack, and that a session started between two requests does not carry
+over into the next one. Finally, it checks that a warning raised while FrankenPHP
+imports the request data neither affects the activation checks nor starts a
+session with an incomplete stack.
+
+Requests must go to `/worker.php`: `/` runs `index.php` outside of the worker.
+
 Overrides: `IMAGE`, `HTTP_PORT` (default 8081), `DBGP_PORT` (default 9004,
-because an IDE usually holds 9003), `POISON_REQUESTS`, `TRIGGER_REQUESTS`,
+because an IDE usually holds 9003), `PHP_VERSION` (default 8.4),
+`FRANKENPHP_VERSION` (default 1, the latest), `OPCACHE_POLICY`,
+`POISON_REQUESTS`, `TRIGGER_REQUESTS`,
 `SKIP_BUILD=1` to reuse an image you already built.
 
 The script exits non-zero with the listener transcript on failure. It is run
@@ -103,7 +119,7 @@ To prove the DBGp connection itself is working before fighting path
 mappings, toggle *Run → Break at first line in PHP scripts* and hit:
 
 ```bash
-curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/
+curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php
 ```
 
 PhpStorm should pause on the opening `<?php` regardless of any path config.
@@ -117,24 +133,18 @@ pause, a request with one must, and repeated debug requests against the same
 worker must all pause. What is left needs either a real IDE or a clean
 shutdown, so it stays a hand check.
 
-### 1. Breakpoint added between requests (the `xdebug_dbgp_poll_pending` test)
+### 1. Breakpoint changed between requests
 
-Open `tests/frankenphp/app/index.php` in your IDE, then:
+Each worker request has its own debug session, for which the IDE sends its
+current breakpoints again. Open `tests/frankenphp/app/index.php` in your IDE,
+then:
 
 1. Set a breakpoint on **line 4** (`$pid = getmypid();`).
-2. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/` → pauses on
+2. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php` → pauses on
    line 4. Resume (F9).
-3. **Move the breakpoint to line 5** (`$now = ...`) while the worker is
-   idle. The IDE sends `breakpoint_remove` + `breakpoint_set` to the
-   socket of the (now idle) worker thread — those commands sit queued.
-4. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/`.
-
-   The next `sapi_module.activate` calls `xdebug_dbgp_poll_pending()`,
-   which drains the queued commands and registers the new breakpoint.
-   PhpStorm pauses on line 5.
-
-   **Without the poll, the IDE's queued `breakpoint_set` is silently
-   ignored and the new breakpoint is never honored.**
+3. **Move the breakpoint to line 5** (`$now = ...`) while the worker is idle.
+4. `curl -b 'XDEBUG_SESSION=PHPSTORM' http://localhost:8080/worker.php` → pauses
+   on line 5, and not on line 4.
 
 ### 2. Logs
 

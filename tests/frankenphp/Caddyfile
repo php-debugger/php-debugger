@@ -1,6 +1,12 @@
 {
 	frankenphp {
-		worker /app/worker.php
+		# A single worker, so that every request meets the state that the
+		# earlier ones left behind
+		num_threads 3
+		worker {
+			file /app/worker.php
+			num 1
+		}
 	}
 	auto_https off
 }

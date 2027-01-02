@@ -42,6 +42,7 @@ typedef struct _xdebug_lines_list xdebug_lines_list;
 struct _xdebug_lines_list {
 	size_t count; /* How many function/line mappings are in the list */
 	size_t size;  /* How many function/line mappings are allocated */
+	size_t known; /* How many of them come from earlier compilations of the file */
 	xdebug_function_lines_map_item **functions;
 };
 

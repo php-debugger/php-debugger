@@ -65,33 +65,33 @@ static void xdebug_xml_return_text_node(xdebug_xml_text_node* node, xdebug_str* 
 	xdebug_str_add_literal(output, "]]>");
 }
 
+/* Siblings are handled in a loop, here and in xdebug_xml_node_dtor(), as there is
+ * one for each frame in the response to 'stack_get' */
 void xdebug_xml_return_node(xdebug_xml_node* node, struct xdebug_str *output)
 {
-	xdebug_str_addc(output, '<');
-	xdebug_str_add(output, node->tag, 0);
+	for (; node; node = node->next) {
+		xdebug_str_addc(output, '<');
+		xdebug_str_add(output, node->tag, 0);
 
-	if (node->text && node->text->encode) {
-		xdebug_xml_add_attribute_ex(node, "encoding", "base64", 0, 0);
-	}
-	if (node->attribute) {
-		xdebug_xml_return_attribute(node->attribute, output);
-	}
-	xdebug_str_addc(output, '>');
+		if (node->text && node->text->encode) {
+			xdebug_xml_add_attribute_ex(node, "encoding", "base64", 0, 0);
+		}
+		if (node->attribute) {
+			xdebug_xml_return_attribute(node->attribute, output);
+		}
+		xdebug_str_addc(output, '>');
 
-	if (node->child) {
-		xdebug_xml_return_node(node->child, output);
-	}
+		if (node->child) {
+			xdebug_xml_return_node(node->child, output);
+		}
 
-	if (node->text) {
-		xdebug_xml_return_text_node(node->text, output);
-	}
+		if (node->text) {
+			xdebug_xml_return_text_node(node->text, output);
+		}
 
-	xdebug_str_add_literal(output, "</");
-	xdebug_str_add(output, node->tag, 0);
-	xdebug_str_addc(output, '>');
-
-	if (node->next) {
-		xdebug_xml_return_node(node->next, output);
+		xdebug_str_add_literal(output, "</");
+		xdebug_str_add(output, node->tag, 0);
+		xdebug_str_addc(output, '>');
 	}
 }
 
@@ -207,20 +207,23 @@ static void xdebug_xml_attribute_dtor(xdebug_xml_attribute *attr)
 
 void xdebug_xml_node_dtor(xdebug_xml_node* xml)
 {
-	if (xml->next) {
-		xdebug_xml_node_dtor(xml->next);
+	while (xml) {
+		xdebug_xml_node *next = xml->next;
+
+		if (xml->child) {
+			xdebug_xml_node_dtor(xml->child);
+		}
+		if (xml->attribute) {
+			xdebug_xml_attribute_dtor(xml->attribute);
+		}
+		if (xml->free_tag) {
+			xdfree(xml->tag);
+		}
+		if (xml->text) {
+			xdebug_xml_text_node_dtor(xml->text);
+		}
+		xdfree(xml);
+
+		xml = next;
 	}
-	if (xml->child) {
-		xdebug_xml_node_dtor(xml->child);
-	}
-	if (xml->attribute) {
-		xdebug_xml_attribute_dtor(xml->attribute);
-	}
-	if (xml->free_tag) {
-		xdfree(xml->tag);
-	}
-	if (xml->text) {
-		xdebug_xml_text_node_dtor(xml->text);
-	}
-	xdfree(xml);
 }

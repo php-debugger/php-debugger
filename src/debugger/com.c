@@ -51,6 +51,7 @@
 
 #include "com.h"
 
+#include "base/base.h"
 #include "debugger_private.h"
 #include "handler_dbgp.h"
 #include "ip_info.h"
@@ -644,7 +645,10 @@ static void xdebug_log_connection_failure(xdebug_str *connection_attempts)
 	}
 }
 
-static void xdebug_init_debugger(void)
+/* With 'rebuild_stack', the stack is rebuilt from the running calls once there is
+ * a connection, and before the IDE can ask for it. Without it, the stack is
+ * still compared with the running calls if it might be out of step with them. */
+static void xdebug_init_debugger(bool rebuild_stack)
 {
 	xdebug_str *connection_attempts = xdebug_str_new();
 	bool        used_early_attempt = false;
@@ -686,6 +690,15 @@ static void xdebug_init_debugger(void)
 	if (XG_DBG(context).socket >= 0) {
 		xdebug_log(XLOG_CHAN_DEBUG, XLOG_INFO, "Connected to debugging client: %s.", connection_attempts->d);
 		xdebug_mark_debug_connection_pending();
+		xdebug_debugger_detect_program_name();
+
+		if (rebuild_stack) {
+			xdebug_rebuild_stack();
+		} else if (XG_BASE(stack_needs_sync) && EG(current_execute_data)) {
+			/* An earlier session in this request left the observer on, but
+			 * the engine does not report every call to it */
+			xdebug_sync_stack(EG(current_execute_data));
+		}
 
 		if (!XG_DBG(context).handler->remote_init(&(XG_DBG(context)), XDEBUG_REQ)) {
 			/* The request could not be started, close the socket to prevent fd leak */
@@ -762,7 +775,7 @@ void xdebug_abort_debugger(void)
 void xdebug_restart_debugger(void)
 {
 	xdebug_abort_debugger();
-	xdebug_init_debugger();
+	xdebug_init_debugger(false);
 }
 
 void xdebug_mark_debug_connection_active(void)
@@ -833,7 +846,7 @@ void xdebug_debug_init_if_requested_on_connect_to_client(void)
 	}
 
 	if (!xdebug_is_debug_connection_active()) {
-		xdebug_init_debugger();
+		xdebug_init_debugger(false);
 	}
 }
 
@@ -843,8 +856,16 @@ void xdebug_debug_init_if_requested_on_error(void)
 		return;
 	}
 
+	/* There is no stack outside of a request, for example while the SAPI is
+	 * still reading it. RINIT would close a session that started there. */
+	if (!XG_BASE(stack)) {
+		return;
+	}
+
 	if (!xdebug_is_debug_connection_active()) {
-		xdebug_init_debugger();
+		/* Calls are not recorded while the observer is off, which it is for
+		 * code that a FrankenPHP worker runs between two requests */
+		xdebug_init_debugger(!XG_BASE(observer_active));
 	}
 }
 
@@ -855,7 +876,7 @@ void xdebug_debug_init_if_requested_on_xdebug_break(void)
 	}
 
 	if (xdebug_lib_start_if_mode_is_trigger()) {
-		xdebug_init_debugger();
+		xdebug_init_debugger(false);
 	}
 }
 
@@ -867,17 +888,20 @@ void xdebug_update_ide_key(char *new_key)
 	XG_DBG(ide_key) = xdstrdup(new_key);
 }
 
+/* Values that are not strings, such as the array from '?XDEBUG_SESSION_START[]=',
+ * are ignored. Converting one raises a warning, and in a FrankenPHP worker that
+ * calls the application's error handler from within the activation checks. */
 static zval *find_session_start_variable(const char *name)
 {
 	zval *value;
 
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_ENV, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_ENV, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_GET, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_GET, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
-	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, strlen(name))) != NULL) {
+	if ((value = xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, strlen(name))) != NULL && Z_TYPE_P(value) == IS_STRING) {
 		return value;
 	}
 
@@ -1043,14 +1067,16 @@ void xdebug_debug_init_if_requested_at_startup(void)
 
 	if (EXPECTED(XG_BASE(observer_active))) {
 		if (
-			xdebug_lib_start_with_request() ||
+			/* First, as RINIT does: it also sets the cookie and IDE key when
+			 * start_with_request=yes starts the session anyway */
 			(!xdebug_lib_never_start_with_request() && xdebug_handle_start_session()) ||
+			xdebug_lib_start_with_request() ||
 			xdebug_lib_start_with_trigger(&found_trigger_value)
 		) {
 			if (found_trigger_value) {
 				xdebug_update_ide_key(found_trigger_value);
 			}
-			xdebug_init_debugger();
+			xdebug_init_debugger(false);
 		}
 
 		if (found_trigger_value) {

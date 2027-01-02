@@ -19,7 +19,8 @@ HOST = "0.0.0.0"
 PORT = int(os.environ.get("DBGP_PORT", "9003"))
 # What to break on. A line breakpoint is served by the statement handler; a
 # call breakpoint is served by the observer's begin handler, so the two cover
-# different halves of the plumbing.
+# different halves of the plumbing. Empty means: set no breakpoint, step
+# once and then run.
 BREAKPOINT = os.environ.get("DBGP_BREAKPOINT", "-t line -f file:///app/lib.php -n 4")
 
 def read_packet(sock):
@@ -52,12 +53,23 @@ def handle_one(conn, addr, label):
     print(f"[{label}] connected from {addr}", flush=True)
     init = read_packet(conn)
     print(f"<<< init: {init}", flush=True)
+    if init is None:
+        print(f"[{label}] disconnected", flush=True)
+        return
 
     txn = 1
-    send(conn, f"breakpoint_set -i {txn} {BREAKPOINT}")
-    txn += 1
-    resp = read_packet(conn)
-    print(f"<<< {resp}", flush=True)
+    if BREAKPOINT:
+        send(conn, f"breakpoint_set -i {txn} {BREAKPOINT}")
+        txn += 1
+        resp = read_packet(conn)
+        print(f"<<< {resp}", flush=True)
+    else:
+        # Stop inside the handler first, so that 'run' turns the observer and
+        # the statement handler off part-way through a call
+        send(conn, f"step_into -i {txn}")
+        txn += 1
+        resp = read_packet(conn)
+        print(f"<<< {resp}", flush=True)
 
     send(conn, f"run -i {txn}")
     txn += 1

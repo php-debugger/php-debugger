@@ -120,9 +120,12 @@ typedef struct _function_stack_entry {
 	xdebug_llist      *declared_vars;
 	HashTable         *symbol_table;
 	zend_execute_data *execute_data;
+	const zend_op     *call_opline; /* what made the call, if that was user code */
+	const zend_op     *first_statement; /* only set for calls that the engine did not report, see is_later_call() */
 	unsigned char      is_variadic;
 	unsigned char      is_trampoline;
 	unsigned char      arg_done;
+	bool               first_statement_done; /* only used when 'first_statement' is set */
 
 	/* debugging properties */
 	bool has_line_breakpoints;

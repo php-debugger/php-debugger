@@ -47,6 +47,7 @@ void xdebug_init_debugger_globals(xdebug_debugger_globals_t *xg)
 	xg->context.do_next      = 0;
 	xg->context.do_finish    = 0;
 	xg->context.do_connect_to_client = 0;
+	xg->context.do_request_reinit = 0;
 
 	xg->remote_connection_enabled  = 0;
 	xg->remote_connection_pid      = 0;
@@ -96,6 +97,39 @@ void xdebug_debugger_set_program_name(zend_string *filename)
 {
 	if (!XG_DBG(context).program_name) {
 		XG_DBG(context).program_name = zend_string_copy(filename);
+	}
+}
+
+/* A session can start before the program name is known: it is set when the
+ * observer sees the first call of a request, which does not happen while the
+ * observer is off, nor before the main script has been compiled. Use the
+ * outermost user code, or if none is running the script that is being compiled
+ * or that was requested. */
+void xdebug_debugger_detect_program_name(void)
+{
+	zend_execute_data *execute_data;
+	zend_string       *filename = NULL;
+
+	if (XG_DBG(context).program_name) {
+		return;
+	}
+
+	for (execute_data = EG(current_execute_data); execute_data; execute_data = execute_data->prev_execute_data) {
+		if (execute_data->func && ZEND_USER_CODE(execute_data->func->type)) {
+			filename = execute_data->func->op_array.filename;
+		}
+	}
+
+	if (!filename) {
+		filename = zend_get_compiled_filename();
+	}
+
+	if (filename) {
+		XG_DBG(context).program_name = zend_string_copy(filename);
+	} else {
+		const char *requested = SG(request_info).path_translated ? SG(request_info).path_translated : "";
+
+		XG_DBG(context).program_name = zend_string_init(requested, strlen(requested), 0);
 	}
 }
 
@@ -497,6 +531,10 @@ void xdebug_debugger_throw_exception_hook(zend_object *exception, zval *file, zv
 		return;
 	}
 
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && EG(current_execute_data)) {
+		xdebug_sync_stack(EG(current_execute_data));
+	}
+
 	/* Map paths */
 	if (xdebug_debugger_map_remote_to_local(zend_get_executed_filename_ex(), zend_get_executed_lineno(), &mapped_path, &mapped_lineno, &must_free_mapped_path) == XDEBUG_PATH_MAP_RESULT_SKIP) {
 		return;
@@ -558,6 +596,10 @@ void xdebug_debugger_error_cb(zend_string *error_filename, int error_lineno, int
 
 	if (!xdebug_is_debug_connection_active() || !XG_DBG(breakpoints_allowed)) {
 		return;
+	}
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && EG(current_execute_data)) {
+		xdebug_sync_stack(EG(current_execute_data));
 	}
 
 	/* Map paths */
@@ -877,19 +919,25 @@ static bool has_get_or_post_variable(const char *name, size_t name_len)
 		xdebug_lib_find_in_track_vars(TRACK_VARS_POST, name, name_len) != NULL;
 }
 
-void xdebug_debugger_rinit(void)
+/* Sets the IDE key back to the configured one, dropping a key that was taken
+ * from an earlier request's trigger */
+void xdebug_debugger_reset_ide_key(void)
 {
-	char *idekey;
+	char *idekey = xdebug_debugger_get_ide_key();
 
-	/* Get the ide key for this session */
-	XG_DBG(ide_key) = NULL;
-	idekey = xdebug_debugger_get_ide_key();
+	if (XG_DBG(ide_key)) {
+		xdfree(XG_DBG(ide_key));
+		XG_DBG(ide_key) = NULL;
+	}
 	if (idekey && *idekey) {
-		if (XG_DBG(ide_key)) {
-			xdfree(XG_DBG(ide_key));
-		}
 		XG_DBG(ide_key) = xdstrdup(idekey);
 	}
+}
+
+void xdebug_debugger_rinit(void)
+{
+	/* Get the ide key for this session */
+	xdebug_debugger_reset_ide_key();
 
 	XG_DBG(no_exec) = 0;
 	XG_DBG(start_session_result) = -1;
@@ -930,6 +978,7 @@ void xdebug_debugger_rinit(void)
 	XG_DBG(context).do_next        = 0;
 	XG_DBG(context).do_finish      = 0;
 	XG_DBG(context).do_connect_to_client = 0;
+	XG_DBG(context).do_request_reinit = 0;
 
 	/* Statistics and diagnostics */
 	XG_DBG(context).connected_hostname = NULL;
@@ -952,6 +1001,7 @@ void xdebug_debugger_post_deactivate(void)
 	}
 	if (XG_DBG(context).program_name) {
 		zend_string_release(XG_DBG(context).program_name);
+		XG_DBG(context).program_name = NULL;
 	}
 
 	if (XG_DBG(ide_key)) {
@@ -1018,11 +1068,13 @@ static xdebug_lines_list *get_file_function_line_list(zend_string *filename)
 	xdebug_lines_list *lines_list;
 
 	if (xdebug_hash_find(XG_DBG(breakable_lines_map), ZSTR_VAL(filename), ZSTR_LEN(filename), (void *) &lines_list)) {
+		lines_list->known = lines_list->count;
 		return lines_list;
 	}
 
 	lines_list = xdmalloc(sizeof(xdebug_lines_list));
 	lines_list->count = 0;
+	lines_list->known = 0;
 	lines_list->size  = 0;
 	lines_list->functions = NULL;
 
@@ -1031,7 +1083,21 @@ static xdebug_lines_list *get_file_function_line_list(zend_string *filename)
 	return lines_list;
 }
 
-static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_array *opa)
+/* Whether an earlier compilation of the file already added this line range. */
+static bool is_known_line_range(xdebug_lines_list *lines_list, zend_op_array *opa)
+{
+	size_t i;
+
+	for (i = 0; i < lines_list->known; i++) {
+		if (lines_list->functions[i]->line_start == opa->line_start && lines_list->functions[i]->line_end == opa->line_end) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void add_line_range(xdebug_lines_list *lines_list, zend_op_array *opa)
 {
 	xdebug_function_lines_map_item *map_item = xdmalloc(sizeof(xdebug_function_lines_map_item));
 
@@ -1046,6 +1112,17 @@ static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_ar
 	}
 	lines_list->functions[lines_list->count] = map_item;
 	lines_list->count++;
+}
+
+static void add_function_to_lines_list(xdebug_lines_list *lines_list, zend_op_array *opa)
+{
+	/* A file that is included again is compiled again. Adding its ranges each
+	 * time would make the list grow for as long as the process runs, which in a
+	 * FrankenPHP worker is many requests. Breakpoints resolve against the first
+	 * of several equal ranges, so the later ones would not be used anyway. */
+	if (!is_known_line_range(lines_list, opa)) {
+		add_line_range(lines_list, opa);
+	}
 
 	if (opa->num_dynamic_func_defs) {
 		uint32_t i;

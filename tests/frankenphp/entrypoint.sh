@@ -15,5 +15,9 @@ fi
 if [ -n "$XDEBUG_OPCACHE_POLICY" ]; then
     sed -i "s|^xdebug.opcache_policy=.*|xdebug.opcache_policy=${XDEBUG_OPCACHE_POLICY}|" "$INI"
 fi
+# Extra INI lines, separated by ';'. They come last, so they win.
+if [ -n "$XDEBUG_EXTRA_INI" ]; then
+    echo "$XDEBUG_EXTRA_INI" | tr ';' '\n' >> "$INI"
+fi
 
 exec docker-php-entrypoint "$@"

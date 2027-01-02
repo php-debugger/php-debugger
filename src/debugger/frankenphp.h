@@ -23,7 +23,9 @@
  * In FrankenPHP worker mode, MINIT/RINIT/RSHUTDOWN/MSHUTDOWN run once per
  * worker (not per request). Per-request setup happens through
  * sapi_module.activate / deactivate. We hook those to drive a per-request
- * debugger lifecycle so the debug session is reset between requests.
+ * debugger lifecycle so the debug session is reset between requests. The
+ * activation checks need the superglobals, which are not there yet during
+ * sapi_activate(), so they run at the first function call of the request.
  *
  * If the SAPI is not "frankenphp", these functions are no-ops.
  */
@@ -34,5 +36,13 @@ void xdebug_frankenphp_mshutdown(void);
  * needs the observer installed for every function regardless of whether a
  * debug session is active right now. */
 int xdebug_frankenphp_in_use(void);
+
+/* True from the start of a worker request until its first function call after
+ * the superglobals were imported. The observer is off in the meantime, unless a
+ * session starts. RINIT clears it, so it is never set for requests that run the
+ * normal lifecycle. */
+#define xdebug_frankenphp_reinit_pending() (XG_DBG(context).do_request_reinit)
+
+bool xdebug_frankenphp_request_reinit(zend_execute_data *execute_data);
 
 #endif /* __XDEBUG_DEBUGGER_FRANKENPHP_H__ */

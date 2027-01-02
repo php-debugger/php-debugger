@@ -411,36 +411,343 @@ function_stack_entry *xdebug_add_stack_frame(zend_execute_data *zdata, zend_op_a
 	return tmp;
 }
 
-static void add_stack_frame_recursively(zend_execute_data *execute_data)
+static const zend_op *find_call_opline(zend_execute_data *execute_data)
 {
-	zend_op_array *op_array;
-	int type;
-	function_stack_entry *fse;
+	zend_execute_data *caller = execute_data->prev_execute_data;
 
-	if (execute_data->prev_execute_data) {
-		add_stack_frame_recursively(execute_data->prev_execute_data);
+	return (caller && caller->func && ZEND_USER_CODE(caller->func->type)) ? caller->opline : NULL;
+}
+
+static void link_frame_to_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	fse->execute_data = execute_data->prev_execute_data;
+	fse->call_opline  = find_call_opline(execute_data);
+	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
+		fse->symbol_table = execute_data->symbol_table;
 	}
-	if (execute_data->func) {
-		op_array = &(execute_data->func->op_array);
-		type = ZEND_USER_CODE(execute_data->func->type) ? XDEBUG_USER_DEFINED : XDEBUG_BUILT_IN;
-		fse = xdebug_add_stack_frame(execute_data, op_array, type);
-		fse->execute_data = execute_data->prev_execute_data;
-		if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-			fse->symbol_table = execute_data->symbol_table;
+}
+
+static const zend_op *find_first_statement(const zend_op_array *op_array)
+{
+	uint32_t i;
+
+	for (i = 0; i < op_array->last; i++) {
+		if (op_array->opcodes[i].opcode == ZEND_EXT_STMT) {
+			return &op_array->opcodes[i];
 		}
+	}
+
+	return NULL;
+}
+
+/* While an exception is handled, the opline is not one of the function's own.
+ * That counts as being past the first statement. */
+static bool is_past_first_statement(const zend_op *first_statement, zend_execute_data *execute_data)
+{
+	return execute_data->opline < execute_data->func->op_array.opcodes || execute_data->opline > first_statement;
+}
+
+static function_stack_entry *add_stack_frame_for_running_call(zend_execute_data *execute_data)
+{
+	int                   type = ZEND_USER_CODE(execute_data->func->type) ? XDEBUG_USER_DEFINED : XDEBUG_BUILT_IN;
+	function_stack_entry *fse = xdebug_add_stack_frame(execute_data, &(execute_data->func->op_array), type);
+
+	link_frame_to_call(fse, execute_data);
+
+	if (type == XDEBUG_USER_DEFINED) {
+		fse->first_statement = find_first_statement(&(execute_data->func->op_array));
+		fse->first_statement_done = fse->first_statement && is_past_first_statement(fse->first_statement, execute_data);
+	}
+
+	return fse;
+}
+
+/*
+ * Adds the frames for the 'count' innermost running calls, outermost first.
+ *
+ * This does not recurse, as it also runs when PHP has just reported that the C
+ * stack is almost used up, with tens of thousands of calls running.
+ */
+static void add_stack_frames_for_running_calls(zend_execute_data *execute_data, size_t count, bool check_line_breakpoints)
+{
+	zend_execute_data **calls;
+	size_t              i;
+
+	if (count == 0) {
+		return;
+	}
+
+	calls = xdmalloc(count * sizeof(zend_execute_data *));
+
+	for (i = count; i > 0; execute_data = execute_data->prev_execute_data) {
+		if (execute_data->func) {
+			calls[--i] = execute_data;
+		}
+	}
+
+	for (i = 0; i < count; i++) {
+		function_stack_entry *fse = add_stack_frame_for_running_call(calls[i]);
+
+		if (check_line_breakpoints && fse->user_defined == XDEBUG_USER_DEFINED) {
+			/* The check on function entry did not run for this call. This only
+			 * makes each statement look at the breakpoints, which are still
+			 * compared by file and line. */
+			fse->has_line_breakpoints = true;
+		}
+	}
+
+	xdfree(calls);
+}
+
+static void add_fiber_main(zend_string *fiber_key);
+static zend_string *create_key_for_fiber(zend_fiber_context *fiber);
+
+static void truncate_stack(xdebug_vector *stack, size_t count)
+{
+	while (XDEBUG_VECTOR_COUNT(stack) > count) {
+		xdebug_vector_pop(stack);
+	}
+}
+
+/* The stack of a fiber starts with a frame for the fiber itself */
+static bool has_frame_for_fiber(xdebug_vector *stack)
+{
+	function_stack_entry *fse = XDEBUG_VECTOR_HEAD(stack);
+
+	return fse && fse->function.type == XFUNC_FIBER;
+}
+
+/* The engine links the first call of a fiber to the code that resumed it, which
+ * changes with every resume, and is not part of the fiber's stack. The frame for
+ * the fiber itself takes the place of this call. */
+static bool is_bottom_of_fiber(zend_execute_data *execute_data)
+{
+	return EG(active_fiber) && execute_data == EG(active_fiber)->stack_bottom;
+}
+
+static void drop_frames_of_other_stack(void *ignored, xdebug_hash_element *element)
+{
+	struct xdebug_fiber_entry *entry = (struct xdebug_fiber_entry *) element->ptr;
+
+	if (entry->stack != XG_BASE(stack)) {
+		truncate_stack(entry->stack, has_frame_for_fiber(entry->stack) ? 1 : 0);
 	}
 }
 
 /*
  * This function rebuilds the stack when the debugger is activated after
  * being previously deactivated. This rebuild deliberately does not fire entry side-effects,
- * like recording eval functions or checking function entry breakpoints
+ * like recording eval functions or checking function entry breakpoints.
+ *
+ * An error can start a session while no code is running, for example when the
+ * main script is being compiled.
+ *
+ * The observer was off until now, so xdebug_observer_init() might have
+ * declined functions that are running, or that are called again later. The
+ * engine never reports their calls, so from here on the stack has to be
+ * compared with what is running, see xdebug_sync_stack(). FrankenPHP does not
+ * need this, as no function is declined there.
+ *
+ * The stacks of the main program and of the fibers that are not running now
+ * are out of date for the same reason. Their frames are dropped, so that
+ * xdebug_sync_stack() adds them again once that code continues.
  */
 void xdebug_rebuild_stack(void)
 {
-	xdebug_vector_empty(XG_BASE(stack));
+	zend_execute_data *call;
+	size_t             count = 0;
 
-	add_stack_frame_recursively(EG(current_execute_data));
+	if (!EG(active_fiber)) {
+		xdebug_vector_empty(XG_BASE(stack));
+	} else if (has_frame_for_fiber(XG_BASE(stack))) {
+		truncate_stack(XG_BASE(stack), 1);
+	} else {
+		zend_string *fiber_key = create_key_for_fiber(EG(current_fiber_context));
+
+		xdebug_vector_empty(XG_BASE(stack));
+		add_fiber_main(fiber_key);
+		zend_string_release(fiber_key);
+	}
+
+	for (call = EG(current_execute_data); call && !is_bottom_of_fiber(call); call = call->prev_execute_data) {
+		if (call->func) {
+			count++;
+		}
+	}
+	add_stack_frames_for_running_calls(EG(current_execute_data), count, false);
+
+	XG_BASE(stack_needs_sync) = !xdebug_frankenphp_in_use();
+	if (XG_BASE(stack_needs_sync)) {
+		xdebug_hash_apply(XG_BASE(fiber_stacks), NULL, drop_frames_of_other_stack);
+	}
+}
+
+/*
+ * An internal function, such as array_map(), can call the same function many
+ * times, and nothing that the engine links a call to tells these calls apart.
+ * The same goes for destructors that one statement runs. But each call starts
+ * at the beginning, so a call that has not got past its first statement is not
+ * the one that did so before.
+ *
+ * The one thing that looks the same is a 'goto' back to a label at the very
+ * start of the function. Its frame is then replaced, which only means that a
+ * 'step_out' stops there.
+ */
+static bool is_later_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	return
+		fse->first_statement && fse->first_statement_done &&
+		!is_past_first_statement(fse->first_statement, execute_data);
+}
+
+static bool frame_is_for_call(function_stack_entry *fse, zend_execute_data *execute_data)
+{
+	return
+		fse->op_array == &(execute_data->func->op_array) &&
+		fse->execute_data == execute_data->prev_execute_data &&
+		/* Tells two calls in the same statement apart */
+		fse->call_opline == find_call_opline(execute_data) &&
+		!is_later_call(fse, execute_data);
+}
+
+/* Keeps the outermost 'count' frames, of which the last one is for this call */
+static void keep_frames_up_to_call(size_t count, zend_execute_data *execute_data)
+{
+	function_stack_entry *fse;
+
+	truncate_stack(XG_BASE(stack), count);
+
+	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
+	if (fse->first_statement && is_past_first_statement(fse->first_statement, execute_data)) {
+		fse->first_statement_done = true;
+	}
+}
+
+/* Removes the frames above the one for this call, which are for calls that have
+ * returned. Changes nothing, and returns false, if this call has no frame. */
+static bool drop_frames_above_call(zend_execute_data *execute_data)
+{
+	size_t count = XDEBUG_VECTOR_COUNT(XG_BASE(stack));
+
+	while (count > 0 && !frame_is_for_call(xdebug_vector_element_get(XG_BASE(stack), count - 1), execute_data)) {
+		count--;
+	}
+
+	if (count == 0) {
+		return false;
+	}
+
+	keep_frames_up_to_call(count, execute_data);
+
+	return true;
+}
+
+#define NEAREST_CALLS 8
+
+/*
+ * Does the same as drop_frames_above_call(), for the innermost one of the
+ * nearest calls that has a frame. Returns false if none of them has one.
+ * 'missing' is set to the number of calls that were found to have no frame.
+ *
+ * There are rarely more than a few calls without a frame, as each statement
+ * adds them. Looking for all of these at once, from the top of the stack, only
+ * passes frames that are then dropped. Looking for one call at a time would
+ * go through the whole stack for each new call, which takes far too long in a
+ * deep recursion.
+ */
+static bool drop_frames_above_nearest_calls(zend_execute_data *execute_data, size_t *missing)
+{
+	zend_execute_data *calls[NEAREST_CALLS];
+	zend_execute_data *call;
+	size_t             call_count = 0;
+	size_t             count;
+	size_t             i;
+
+	for (call = execute_data; call && call_count < NEAREST_CALLS; call = call->prev_execute_data) {
+		if (call->func) {
+			calls[call_count++] = call;
+		}
+		if (is_bottom_of_fiber(call)) {
+			break;
+		}
+	}
+
+	for (count = XDEBUG_VECTOR_COUNT(XG_BASE(stack)); count > 0; count--) {
+		function_stack_entry *fse = xdebug_vector_element_get(XG_BASE(stack), count - 1);
+
+		for (i = 0; i < call_count; i++) {
+			if (frame_is_for_call(fse, calls[i])) {
+				keep_frames_up_to_call(count, calls[i]);
+				*missing = i;
+				return true;
+			}
+		}
+	}
+
+	*missing = call_count;
+	return false;
+}
+
+/*
+ * Makes the stack match the calls that are running, with 'execute_data' as the
+ * innermost one: drops the frames of calls that have returned, and adds the
+ * missing ones. Frames of calls that are still running are kept as they are,
+ * since stepping compares their level and function number.
+ *
+ * Only needed while XG_BASE(stack_needs_sync) is set.
+ */
+void xdebug_sync_stack(zend_execute_data *execute_data)
+{
+	zend_execute_data *call;
+	size_t             nearest_missing;
+	size_t             missing = 0;
+
+	/* Code that runs for the IDE, to evaluate something or to show a variable,
+	 * runs on top of the stack that the IDE is looking at, which has to be
+	 * there unchanged afterwards */
+	if (!XG_BASE(stack) || !XG_BASE(observer_active) || !XG_DBG(breakpoints_allowed) || XG_BASE(stack_sync_paused)) {
+		return;
+	}
+
+	if (drop_frames_above_nearest_calls(execute_data, &nearest_missing)) {
+		add_stack_frames_for_running_calls(execute_data, nearest_missing, true);
+		return;
+	}
+
+	/* Find the innermost call that has a frame, among the ones further out */
+	for (call = execute_data; call; call = call->prev_execute_data) {
+		if (!call->func) {
+			continue;
+		}
+		if (missing >= nearest_missing && drop_frames_above_call(call)) {
+			break;
+		}
+		if (is_bottom_of_fiber(call) && has_frame_for_fiber(XG_BASE(stack))) {
+			truncate_stack(XG_BASE(stack), 1);
+			break;
+		}
+		missing++;
+	}
+
+	/* None of the recorded calls is still running */
+	if (!call) {
+		xdebug_vector_empty(XG_BASE(stack));
+	}
+
+	add_stack_frames_for_running_calls(execute_data, missing, true);
+}
+
+/* For the statement handler, which runs once for each statement of a call */
+void xdebug_sync_stack_at_statement(zend_execute_data *execute_data)
+{
+	function_stack_entry *fse;
+
+	xdebug_sync_stack(execute_data);
+
+	fse = XG_BASE(stack) ? XDEBUG_VECTOR_TAIL(XG_BASE(stack)) : NULL;
+	if (fse && frame_is_for_call(fse, execute_data)) {
+		fse->first_statement_done = true;
+	}
 }
 
 /** Function interceptors and dispatchers to modules ***********************/
@@ -480,6 +787,13 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 		EX(opline) = EX(func)->op_array.opcodes;
 	}
 
+	/* An empty stack means below that this is the first call of the request. But
+	 * xdebug_rebuild_stack() also drops the frames of the main program when it
+	 * runs in a fiber, so these have to be added again first. */
+	if (UNEXPECTED(XG_BASE(stack_needs_sync)) && XDEBUG_VECTOR_COUNT(XG_BASE(stack)) == 0) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
+	}
+
 	if (XG_BASE(in_execution) && XDEBUG_VECTOR_COUNT(XG_BASE(stack)) == 0 && ((EG(flags) & EG_FLAGS_IN_SHUTDOWN) == 0)) {
 		xdebug_debugger_set_program_name(op_array->filename);
 		xdebug_debug_init_if_requested_at_startup();
@@ -491,6 +805,12 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 				return;
 			}
 		}
+	}
+
+	/* Also after the above, as a session that starts there adds a frame for
+	 * this call */
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
 	}
 
 	fse = xdebug_add_stack_frame(execute_data, op_array, XDEBUG_USER_DEFINED);
@@ -505,10 +825,7 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 	xdebug_control_socket_dispatch();
 #endif
 
-	fse->execute_data = execute_data->prev_execute_data;
-	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-		fse->symbol_table = execute_data->symbol_table;
-	}
+	link_frame_to_call(fse, execute_data);
 
 	/* If we're in an eval, we need to create an ID for it. */
 	if (fse->function.type == XFUNC_EVAL) {
@@ -523,8 +840,14 @@ static void xdebug_execute_user_code_begin(zend_execute_data *execute_data)
 static void xdebug_execute_user_code_end(zend_execute_data *execute_data, zval *retval)
 {
 	zend_op_array        *op_array = &(execute_data->func->op_array);
-	function_stack_entry *fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
+	function_stack_entry *fse;
 	zval *return_value = NULL;
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		drop_frames_above_call(execute_data);
+	}
+
+	fse = XDEBUG_VECTOR_TAIL(XG_BASE(stack));
 
 	if (!xdebug_frame_belongs_to_call(fse, execute_data)) {
 		return;
@@ -641,13 +964,14 @@ static void xdebug_execute_internal_begin(zend_execute_data *execute_data)
 {
 	function_stack_entry *fse;
 
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		xdebug_sync_stack(execute_data->prev_execute_data);
+	}
+
 	fse = xdebug_add_stack_frame(execute_data, &execute_data->func->op_array, XDEBUG_BUILT_IN);
 	fse->function.internal = 1;
 
-	fse->execute_data = execute_data->prev_execute_data;
-	if (ZEND_CALL_INFO(execute_data) & ZEND_CALL_HAS_SYMBOL_TABLE) {
-		fse->symbol_table = execute_data->symbol_table;
-	}
+	link_frame_to_call(fse, execute_data);
 
 	/* Check for entry breakpoints */
 	xdebug_debugger_handle_breakpoints(fse, XDEBUG_BREAKPOINT_TYPE_CALL, NULL);
@@ -663,6 +987,10 @@ static void xdebug_execute_internal_begin(zend_execute_data *execute_data)
 static void xdebug_execute_internal_end(zend_execute_data *execute_data, zval *return_value)
 {
 	function_stack_entry *fse;
+
+	if (UNEXPECTED(XG_BASE(stack_needs_sync))) {
+		drop_frames_above_call(execute_data);
+	}
 
 	/* Re-acquire the tail as nested calls through
 	 * nested calls might have reallocated the vector */
@@ -688,13 +1016,19 @@ static void xdebug_execute_internal_end(zend_execute_data *execute_data, zval *r
 
 static void xdebug_execute_begin(zend_execute_data *execute_data)
 {
-	/* Fast path: skip all work when no debug session is active */
-	if (EXPECTED(!XG_BASE(observer_active))) {
+	/* Fast path: skip all work when no debug session is active, unless it is
+	 * still to be decided whether this FrankenPHP worker request gets one */
+	if (EXPECTED(!XG_BASE(observer_active)) && EXPECTED(!xdebug_frankenphp_reinit_pending())) {
 		return;
 	}
 
 	/* If the stack vector hasn't been initialised yet, we should abort immediately */
 	if (!XG_BASE(stack)) {
+		return;
+	}
+
+	/* First call of a FrankenPHP worker request: decide whether to debug it */
+	if (UNEXPECTED(xdebug_frankenphp_reinit_pending()) && !xdebug_frankenphp_request_reinit(execute_data)) {
 		return;
 	}
 
@@ -817,7 +1151,7 @@ static zend_string *create_key_for_fiber(zend_fiber_context *fiber)
 	return zend_strpprintf(0, "{fiber:%0" PRIXPTR "}", ((uintptr_t) fiber));
 }
 
-static void add_fiber_main(zend_string *fiber_key, zend_fiber_context *fiber)
+static void add_fiber_main(zend_string *fiber_key)
 {
 	function_stack_entry *tmp = (function_stack_entry*) xdebug_vector_push(XG_BASE(stack));
 
@@ -885,7 +1219,7 @@ static void xdebug_fiber_switch_observer(zend_fiber_context *from, zend_fiber_co
 	XG_BASE(stack) = current_stack;
 
 	if (to->status == ZEND_FIBER_STATUS_INIT) {
-		add_fiber_main(to_key, to);
+		add_fiber_main(to_key);
 	}
 
 	zend_string_release(to_key);
@@ -951,6 +1285,8 @@ void xdebug_base_rinit(void)
 {
 	XG_BASE(statement_handler_enabled) = true;
 	XG_BASE(observer_active) = true;
+	XG_BASE(stack_needs_sync) = false;
+	XG_BASE(stack_sync_paused) = false;
 	XG_BASE(opcache_disabled_for_request) = false;
 
 	{

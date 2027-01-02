@@ -68,7 +68,6 @@ xdebug_remote_handler xdebug_handler_dbgp = {
 	xdebug_dbgp_notification,
 	xdebug_dbgp_user_notify,
 	xdebug_dbgp_register_eval_id,
-	xdebug_dbgp_poll_pending,
 };
 
 static char *create_eval_key_id(int id);
@@ -166,6 +165,24 @@ static const char *error_message_from_code(int code)
 	}
 	return NULL;
 }
+
+/* Showing a variable can call methods, such as __debugInfo() and property hooks.
+ * They must not change the stack that the IDE is looking at, also not when the
+ * observer does not report their calls. A fatal error in one of them skips the
+ * rest of 'code', so the flag is then reset as well. */
+#define WITH_STACK_SYNC_PAUSED(code) \
+	do { \
+		zend_bool original_stack_sync_paused = XG_BASE(stack_sync_paused); \
+		\
+		XG_BASE(stack_sync_paused) = true; \
+		zend_try { \
+			code; \
+		} zend_catch { \
+			XG_BASE(stack_sync_paused) = original_stack_sync_paused; \
+			zend_bailout(); \
+		} zend_end_try(); \
+		XG_BASE(stack_sync_paused) = original_stack_sync_paused; \
+	} while (0)
 
 #define XDEBUG_STR_SWITCH_DECL       char *__switch_variable
 #define XDEBUG_STR_SWITCH(s)         __switch_variable = (s);
@@ -2136,6 +2153,7 @@ static int attach_context_vars(xdebug_xml_node *node, xdebug_var_export_options 
 	}
 
 	if (
+		EG(current_execute_data) && /* no code is running while the main script is compiled */
 		ZEND_USER_CODE(EG(current_execute_data)->func->type) &&
 		EG(current_execute_data)->opline->opcode == ZEND_EXT_STMT &&
 		(
@@ -2330,7 +2348,7 @@ DBGP_FUNC(xcmd_get_executable_lines)
 	}
 
 	lines = xdebug_xml_node_init("xdebug:lines");
-	for (i = 0; i < fse->op_array->last; i++ ) {
+	for (i = 0; fse->op_array && i < fse->op_array->last; i++ ) { /* the frame for a fiber itself has no code */
 		if (fse->op_array->opcodes[i].opcode == ZEND_EXT_STMT ) {
 			line = xdebug_xml_node_init("xdebug:line");
 			xdebug_xml_add_attribute_ex(line, "lineno", xdebug_sprintf("%lu", fse->op_array->opcodes[i].lineno), 0, 1);
@@ -2396,7 +2414,7 @@ static int xdebug_dbgp_parse_option(xdebug_con *context, char* line, int flags, 
 				||
 				(XG_DBG(status) == DBGP_STATUS_STOPPING && command->flags & XDEBUG_DBGP_POST_MORTEM))
 			{
-				command->handler((xdebug_xml_node**) &retval, context, args);
+				WITH_STACK_SYNC_PAUSED(command->handler((xdebug_xml_node**) &retval, context, args));
 				ret = command->cont;
 			} else {
 				error = xdebug_xml_node_init("error");
@@ -2739,6 +2757,15 @@ int xdebug_dbgp_deinit(xdebug_con *context)
 		xdebug_llist_destroy(context->line_breakpoints, NULL);
 		xdebug_hash_destroy(context->breakpoint_list);
 		xdfree(context->buffer);
+
+		/* 'detach' gets here from within the command loop, which still checks
+		 * whether there are any breakpoints left */
+		context->options = NULL;
+		context->function_breakpoints = NULL;
+		context->exception_breakpoints = NULL;
+		context->eval_id_lookup = NULL;
+		context->line_breakpoints = NULL;
+		context->breakpoint_list = NULL;
 		context->buffer = NULL;
 	}
 
@@ -2906,11 +2933,12 @@ int xdebug_dbgp_breakpoint(xdebug_con *context, xdebug_vector *stack, xdebug_str
 	xdebug_xml_add_child(response, message_container);
 
 	if (XG_DBG(context).breakpoint_include_return_value && return_value) {
-		xdebug_xml_node *return_value_container, *tmp_node;
+		xdebug_xml_node *return_value_container;
+		xdebug_xml_node *volatile tmp_node = NULL;
 		xdebug_var_export_options *options = (xdebug_var_export_options*) context->options;
 
 		return_value_container = xdebug_xml_node_init("xdebug:return_value");
-		tmp_node = xdebug_get_zval_value_xml_node(NULL, return_value, options);
+		WITH_STACK_SYNC_PAUSED(tmp_node = xdebug_get_zval_value_xml_node(NULL, return_value, options));
 
 		xdebug_xml_add_child(return_value_container, tmp_node);
 
@@ -3287,69 +3315,4 @@ int xdebug_dbgp_register_eval_id(xdebug_con *context, function_stack_entry *fse)
 	xdfree(key);
 
 	return ei->id;
-}
-
-/* Drain queued non-continuation DBGp commands without blocking.
- *
- * Used by FrankenPHP worker mode to apply breakpoint changes the IDE pushed
- * while the worker was busy with a previous request. Continuation commands
- * (run / step_* / stop / detach) are returned by the parser as ret == 1 and
- * are deliberately not honored here — they are only meaningful at a stop. */
-int xdebug_dbgp_poll_pending(xdebug_con *context)
-{
-	struct timeval timeout;
-	fd_set         read_set;
-
-	if (context->socket < 0) {
-		return 0;
-	}
-
-	while (1) {
-		char            *option;
-		int              length = 0;
-		int              ret;
-		xdebug_xml_node *response;
-		int              sel;
-
-		FD_ZERO(&read_set);
-		FD_SET(context->socket, &read_set);
-		timeout.tv_sec  = 0;
-		timeout.tv_usec = 0;
-
-		sel = select(context->socket + 1, &read_set, NULL, NULL, &timeout);
-		if (sel < 0) {
-			if (errno == EINTR) {
-				continue;
-			}
-			xdebug_mark_debug_connection_not_active();
-			return 0;
-		}
-		if (sel == 0 || !FD_ISSET(context->socket, &read_set)) {
-			return 1;
-		}
-
-		option = xdebug_fd_read_line_delim(context->socket, context->buffer, FD_RL_SOCKET, '\0', &length);
-		if (!option) {
-			xdebug_mark_debug_connection_not_active();
-			return 0;
-		}
-
-		response = xdebug_xml_node_init("response");
-		xdebug_xml_add_attribute(response, "xmlns", "urn:debugger_protocol_v1");
-		xdebug_xml_add_attribute(response, "xmlns:xdebug", "https://xdebug.org/dbgp/xdebug");
-
-		ret = xdebug_dbgp_parse_option(context, option, 0, response);
-
-		if (ret != 1) {
-			send_message(context, response);
-		} else {
-			xdebug_log(
-				XLOG_CHAN_DEBUG, XLOG_WARN,
-				"FrankenPHP poll: ignoring continuation command received between requests"
-			);
-		}
-
-		xdebug_xml_node_dtor(response);
-		free(option);
-	}
 }
