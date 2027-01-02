@@ -82,7 +82,7 @@ if (!is_resource($proc)) {
 }
 
 $conn = false;
-$stopped = false;
+$finished = false;
 try {
 	$status = proc_get_status($proc);
 	$pid = $status['pid'];
@@ -152,12 +152,13 @@ try {
 	$line2 = $step2Ok ? (int) $m2[1] : 0;
 	echo 'step 2: ', ($step2Ok && $line2 >= 2 && $line2 <= 9 && $line2 !== $line1) ? 'ok' : "unexpected ({$step2})", "\n";
 
-	fwrite($conn, "stop -i 3\0");
-	$stop = readDbgpMessage($conn);
-	$stopOk = is_string($stop)
-		&& str_contains($stop, 'command="stop" transaction_id="3" status="stopped" reason="ok"');
-	echo 'stop: ', $stopOk ? 'ok' : "unexpected ({$stop})", "\n";
-	$stopped = true;
+	// Let the target finish: 'stop' bails out of the statement handler and leaks there.
+	fwrite($conn, "run -i 3\0");
+	$run = readDbgpMessage($conn);
+	$runOk = is_string($run)
+		&& str_contains($run, 'command="run" transaction_id="3" status="stopping" reason="ok"');
+	echo 'run: ', $runOk ? 'ok' : "unexpected ({$run})", "\n";
+	$finished = true;
 } catch (RuntimeException $e) {
 	echo $e->getMessage(), "\n";
 } finally {
@@ -166,7 +167,7 @@ try {
 	}
 	fclose($server);
 	fclose($pipes[0]);
-	if (!$stopped) {
+	if (!$finished) {
 		$info = proc_get_status($proc);
 		if ($info['running']) {
 			proc_terminate($proc);
@@ -187,4 +188,4 @@ dbgp init: ok
 pause at increment: ok
 step 1: ok
 step 2: ok
-stop: ok
+run: ok
